@@ -1,0 +1,21 @@
+//! Shared helpers for every jagomoko Soroban contract. This is an rlib, not a deployed contract.
+#![no_std]
+
+pub mod auth;
+pub mod clients;
+pub mod math;
+pub mod roles;
+pub mod ttl;
+pub mod types;
+
+use soroban_sdk::contracterror;
+
+/// Errors raised by the helpers in this crate. Contracts that call them surface these codes as is,
+/// so contract-specific error enums should start above 2.
+#[contracterror]
+#[derive(Copy, Clone, Debug, Eq, PartialEq, PartialOrd, Ord)]
+#[repr(u32)]
+pub enum CommonError {
+    NotAuthorized = 1,
+    Overflow = 2,
+}
