@@ -132,18 +132,28 @@ echo "pool 6: $(resources "$SIM_DIR/sim6.json")"
 for i in 6 7 8 9 10 11; do enlist_judge "$i"; done
 echo "pool_size=$(view "$JURY" pool_size)"
 
-# KNOWN ISSUE: jury.open_case picks its scan start with the host PRNG, so the read footprint recorded
-# by simulation does not match the one used at execution and the transaction traps with
-# Error(Storage, ExceededLimit) on a PoolAt(i) entry. See contracts-stellar/README.md.
 log "quest dispute against the pool of 12 (up to ${DISPUTE_ATTEMPTS:-3} attempts)"
 ok=
 for n in $(seq 1 "${DISPUTE_ATTEMPTS:-3}"); do
   Q3=$(proposed_quest "Disputed quest $n")
   SIM_OUT="$SIM_DIR/sim12.json" simulate seed-viewer-knight "$QUEST" dispute --disputer "$(addr seed-viewer-knight)" --quest_id "$Q3"
   echo "pool 12: $(resources "$SIM_DIR/sim12.json")"
-  if inv seed-viewer-knight "$QUEST" dispute --disputer "$(addr seed-viewer-knight)" --quest_id "$Q3"; then ok=1; break; fi
+  if out=$(inv seed-viewer-knight "$QUEST" dispute --disputer "$(addr seed-viewer-knight)" --quest_id "$Q3" 2>&1); then
+    echo "$out" | tail -5
+    DISPUTE_TX=$(grep -o 'tx/[0-9a-f]\{64\}' <<<"$out" | tail -1 | cut -c4-)
+    ok=1; break
+  fi
+  echo "$out" | tail -5 >&2
   echo "dispute attempt $n failed" >&2
 done
 echo "simulation output kept in $SIM_DIR"
-[ -n "$ok" ] || { echo "seed finished, but the quest dispute never landed (see KNOWN ISSUE above)" >&2; exit 2; }
+[ -n "$ok" ] || { echo "seed finished, but the quest dispute never landed" >&2; exit 2; }
+echo "dispute tx: $DISPUTE_TX"
+# Actual resource usage: the host's core_metrics diagnostic events in the transaction meta.
+curl -s "$RPC_URL" -H 'content-type: application/json' \
+  -d "$(jq -nc --arg h "$DISPUTE_TX" '{jsonrpc:"2.0",id:1,method:"getTransaction",params:{hash:$h}}')" > "$SIM_DIR/dispute-tx.json"
+jq -r '.result.resultMetaXdr' "$SIM_DIR/dispute-tx.json" \
+  | "$STELLAR" xdr decode --type TransactionMeta --input single-base64 --output json \
+  | jq -c '[.. | objects | select(.topics? and (.topics[0].symbol? == "core_metrics")) | {(.topics[1].symbol): .data}] | add' \
+  || true
 echo "done"

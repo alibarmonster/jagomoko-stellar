@@ -23,7 +23,7 @@ scripts/extend-ttl.sh testnet # re-extend every instance and wasm (run at least 
 - `deploy.sh` mirrors `tests/integration/src/setup.rs` (`deploy_all` with `Config::demo()`, including the admin as `XP_GRANTER`). It creates the `jago-deployer` identity in the Stellar CLI keystore (outside the repo, friendbot funded) if it does not exist. Each run deploys a fresh set and overwrites `deployments/testnet.json`.
 - After wiring it asserts: mock yield vault, LST leg and faucet are mUSDC minters, `split_vault.strategy()` is the pool vault, and the jury has `CLIENT` for quest_escrow and prediction_battle.
 - Entry TTL is extended to 3_110_399 ledgers (the network max entry TTL is 3_110_400; `extend_to` must be below it), about 180 days.
-- `seed.sh` creates throwaway friendbot-funded identities (`seed-*`): creators `neonblade` and `pixelpriya`, four viewers (all four roles) who claim the faucet and tip (USDC, plus one XLM tip), an open quest with backers, an open battle with players, a clip bounty, and 12 Judge characters at level 5 (admin-granted 1600 XP) enlisted in the jury.
+- `seed.sh` creates throwaway friendbot-funded identities (`seed-*`): creators `neonblade` and `pixelpriya`, four viewers (all four roles) who claim the faucet and tip (USDC, plus one XLM tip), an open quest with backers, an open battle with players, a clip bounty,, 12 Judge characters at level 5 (admin-granted 1600 XP) enlisted in the jury, and one quest dispute against that pool (seeded on a fresh deployment only).
 - Network: passphrase `Test SDF Network ; September 2015`, RPC `https://soroban-testnet.stellar.org`.
 
 `deployments/testnet.json` holds `startLedger` (latest ledger right before the first deploy), the contract IDs, `reflectorAsset`, `reflectorDecimals`, `reflectorMock` and the uploaded `wasmHashes`.
@@ -32,19 +32,19 @@ scripts/extend-ttl.sh testnet # re-extend every instance and wasm (run at least 
 
 | Contract | ID | Explorer |
 | --- | --- | --- |
-| CreatorRegistry | `CDQESFYC2IIOVBGCTMNDBJAQC6FD56FS3YHO5SQO7HSW36JL632SN5NN` | [view](https://stellar.expert/explorer/testnet/contract/CDQESFYC2IIOVBGCTMNDBJAQC6FD56FS3YHO5SQO7HSW36JL632SN5NN) |
-| Character | `CCUP6MEVDZUFMDMK3CX3TEP6CP4DPA64OYD7DZCTRRIK6C7Z7LFUSWKN` | [view](https://stellar.expert/explorer/testnet/contract/CCUP6MEVDZUFMDMK3CX3TEP6CP4DPA64OYD7DZCTRRIK6C7Z7LFUSWKN) |
-| SplitVault | `CBHOYUXMMYHRKIOFD6IVE3HL4HHTWIMHMXWFQSFIATAAO5OFUIASLQRD` | [view](https://stellar.expert/explorer/testnet/contract/CBHOYUXMMYHRKIOFD6IVE3HL4HHTWIMHMXWFQSFIATAAO5OFUIASLQRD) |
-| Jury | `CC7QAW2PXSVEBEZEGH7MLQIB235HSLIHVLMH6Q5TS52AI65PT6MVAHCM` | [view](https://stellar.expert/explorer/testnet/contract/CC7QAW2PXSVEBEZEGH7MLQIB235HSLIHVLMH6Q5TS52AI65PT6MVAHCM) |
-| QuestEscrow | `CBPX5M4T6MLNBN4BHJY4JVN5JZKE6OLKGWHRYJQJBCUHOUAQJTUOXYNV` | [view](https://stellar.expert/explorer/testnet/contract/CBPX5M4T6MLNBN4BHJY4JVN5JZKE6OLKGWHRYJQJBCUHOUAQJTUOXYNV) |
-| PredictionBattle | `CBS3TBTC24CZKI366JYJDTW766WLZZTUK6APDKOCTXDAWZ72YH7ZMJSQ` | [view](https://stellar.expert/explorer/testnet/contract/CBS3TBTC24CZKI366JYJDTW766WLZZTUK6APDKOCTXDAWZ72YH7ZMJSQ) |
-| CommunityTreasury | `CC3DGZLIXVHZYTR2RSAHMKVJ54PZTSWE4YNO6SCWCNYQJYIOEQKKQPKX` | [view](https://stellar.expert/explorer/testnet/contract/CC3DGZLIXVHZYTR2RSAHMKVJ54PZTSWE4YNO6SCWCNYQJYIOEQKKQPKX) |
-| ClipBoard | `CCRTGBHSXZCAWZUFIREKFT5M236TVPCPXBKG7LHIU7FWCUEIHIPUTVTL` | [view](https://stellar.expert/explorer/testnet/contract/CCRTGBHSXZCAWZUFIREKFT5M236TVPCPXBKG7LHIU7FWCUEIHIPUTVTL) |
-| MockUSDC | `CB2NSNZ4H2EIPDSTB367S2ZGUWXXKA3CSRXQBQU35ZWU4POP4KW4YYHT` | [view](https://stellar.expert/explorer/testnet/contract/CB2NSNZ4H2EIPDSTB367S2ZGUWXXKA3CSRXQBQU35ZWU4POP4KW4YYHT) |
-| PracticeFaucet | `CD3YG2XS5JT2QFYVXWUFMSGVV2KRDZGESI3K4HGU3SAL2NAIF4VZHILT` | [view](https://stellar.expert/explorer/testnet/contract/CD3YG2XS5JT2QFYVXWUFMSGVV2KRDZGESI3K4HGU3SAL2NAIF4VZHILT) |
-| MockYieldVault | `CDSVSPAVYKMATTEH4WF6SCRGRLTX4GZRGWTQ3X3CEBIFGVARPHVCCZX2` | [view](https://stellar.expert/explorer/testnet/contract/CDSVSPAVYKMATTEH4WF6SCRGRLTX4GZRGWTQ3X3CEBIFGVARPHVCCZX2) |
-| MockLstLeg | `CDKDXVIIIGZCVHEAQMCEIZ6FONYEYWNJTSWPAZJJSCIDK3ZFDD4P5K4S` | [view](https://stellar.expert/explorer/testnet/contract/CDKDXVIIIGZCVHEAQMCEIZ6FONYEYWNJTSWPAZJJSCIDK3ZFDD4P5K4S) |
-| PoolVault | `CCQNJVRQK4EL2KMQTQF6D2ZATM5DCPBVDARIH2ONUKSO2T3CAQJLBELV` | [view](https://stellar.expert/explorer/testnet/contract/CCQNJVRQK4EL2KMQTQF6D2ZATM5DCPBVDARIH2ONUKSO2T3CAQJLBELV) |
+| CreatorRegistry | `CDKZKXAKHXCA76CEWQOGBAH2SG6I4YY2EWZUGJ4RSAR6P3R5VGF2WN5M` | [view](https://stellar.expert/explorer/testnet/contract/CDKZKXAKHXCA76CEWQOGBAH2SG6I4YY2EWZUGJ4RSAR6P3R5VGF2WN5M) |
+| Character | `CBIHIFQARCBT7ZFG5BEI4D2YR26TV3UKS7I5A4WFLQZDI3MXKNRKKG2C` | [view](https://stellar.expert/explorer/testnet/contract/CBIHIFQARCBT7ZFG5BEI4D2YR26TV3UKS7I5A4WFLQZDI3MXKNRKKG2C) |
+| SplitVault | `CDW5MWWFQCJ22QLCSHRYL4QDEAFEMOOKEPYO6BMYHS33BDIYIOJFBQ3Z` | [view](https://stellar.expert/explorer/testnet/contract/CDW5MWWFQCJ22QLCSHRYL4QDEAFEMOOKEPYO6BMYHS33BDIYIOJFBQ3Z) |
+| Jury | `CBE42BE2QD5QZN5H6DMCZJFYSDHIL3QKOK7GM7NL7TEHFPJ4T5UG5LCS` | [view](https://stellar.expert/explorer/testnet/contract/CBE42BE2QD5QZN5H6DMCZJFYSDHIL3QKOK7GM7NL7TEHFPJ4T5UG5LCS) |
+| QuestEscrow | `CCWVQRCXRZEAAM25RB3FWMC5LX5TCIZROLFDFIQRWNZHLJLNPTGV7GGL` | [view](https://stellar.expert/explorer/testnet/contract/CCWVQRCXRZEAAM25RB3FWMC5LX5TCIZROLFDFIQRWNZHLJLNPTGV7GGL) |
+| PredictionBattle | `CCA32NZII3YCNJDFUDHXNBTH572UYYWS65TEK6FBE6J7X2NRRTSRUZQV` | [view](https://stellar.expert/explorer/testnet/contract/CCA32NZII3YCNJDFUDHXNBTH572UYYWS65TEK6FBE6J7X2NRRTSRUZQV) |
+| CommunityTreasury | `CBTDACJJYR4VTSTIMQMJ7AVLVPDOZA2MMQLUIBYFXXKMZBU3LPZVDE3T` | [view](https://stellar.expert/explorer/testnet/contract/CBTDACJJYR4VTSTIMQMJ7AVLVPDOZA2MMQLUIBYFXXKMZBU3LPZVDE3T) |
+| ClipBoard | `CAHFUK6QUFTOGDIOEY7HIYNEFPWCZYTFEHRFWUCN4BIWPSIP4SL7TPZ6` | [view](https://stellar.expert/explorer/testnet/contract/CAHFUK6QUFTOGDIOEY7HIYNEFPWCZYTFEHRFWUCN4BIWPSIP4SL7TPZ6) |
+| MockUSDC | `CDIGIXHQJKGN6ZDLUIXOZ64S3AA4XDRRQF4VVYOLPSDXYYK4MXBX6HTT` | [view](https://stellar.expert/explorer/testnet/contract/CDIGIXHQJKGN6ZDLUIXOZ64S3AA4XDRRQF4VVYOLPSDXYYK4MXBX6HTT) |
+| PracticeFaucet | `CDLWD64OXVUEUCTCGMSPKHA4E4NAO4AMKZ7XGRCNCCLNBMWL76D3VTHJ` | [view](https://stellar.expert/explorer/testnet/contract/CDLWD64OXVUEUCTCGMSPKHA4E4NAO4AMKZ7XGRCNCCLNBMWL76D3VTHJ) |
+| MockYieldVault | `CBJU6UHUVJXN656RNUYEEG7WOYX7RVOTHHD473LSIF6QJLQXSMRH45OE` | [view](https://stellar.expert/explorer/testnet/contract/CBJU6UHUVJXN656RNUYEEG7WOYX7RVOTHHD473LSIF6QJLQXSMRH45OE) |
+| MockLstLeg | `CAD6UFWULP5JS5THYRJJFXYTAZX5CQIIBBHUOAG5YJRGHCZKJ43SECCY` | [view](https://stellar.expert/explorer/testnet/contract/CAD6UFWULP5JS5THYRJJFXYTAZX5CQIIBBHUOAG5YJRGHCZKJ43SECCY) |
+| PoolVault | `CDH5KETQJRYCP2NWYBSLFBLL4RYSGFUHUMU4COLSXMOUGG76BWRWJ4CZ` | [view](https://stellar.expert/explorer/testnet/contract/CDH5KETQJRYCP2NWYBSLFBLL4RYSGFUHUMU4COLSXMOUGG76BWRWJ4CZ) |
 | XLM | `CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC` | [view](https://stellar.expert/explorer/testnet/contract/CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC) |
 | Reflector | `CCYOZJCOPG34LLQQ7N24YXBM7LL62R7ONMZ3G6WZAAYPB5OYKOMJRN63` | [view](https://stellar.expert/explorer/testnet/contract/CCYOZJCOPG34LLQQ7N24YXBM7LL62R7ONMZ3G6WZAAYPB5OYKOMJRN63) |
 
@@ -52,6 +52,6 @@ scripts/extend-ttl.sh testnet # re-extend every instance and wasm (run at least 
 
 The deploy uses the **real** Reflector testnet oracle (external CEX and DEX feed) `CCYOZJCOPG34LLQQ7N24YXBM7LL62R7ONMZ3G6WZAAYPB5OYKOMJRN63`: 14 decimals, XLM priced as `{"Other":"XLM"}` (`{"Stellar":"<XLM SAC>"}` returns null). It updates every 5 minutes; `split_vault.tip_xlm` rejects prices older than 900 s. `mock_reflector` is not deployed.
 
-## Known issue: jury dispute footprint
+## Jury selection is deterministic
 
-`jury.open_case` picks where it starts scanning the pool with the host PRNG. The footprint recorded by `simulateTransaction` therefore differs from the one needed at execution, and `quest_escrow.dispute` / `prediction_battle.dispute` submitted straight after simulation trap with `Error(Storage, ExceededLimit)` ("trying to access contract data key outside of the footprint", key `PoolAt(i)`). Observed on every attempt on testnet (pool of 12). The native tests do not enforce footprints, so they do not catch it.
+`jury.open_case` starts its pool scan at `sha256(case_id || market_id || client xdr)` modulo the pool size, not at a PRNG value. Simulation and execution therefore touch the same entries (a PRNG start made `dispute` trap on testnet with `Error(Storage, ExceededLimit)` on `PoolAt(i)`). The price is that selection is predictable; production needs a VRF or commit-reveal. If the pool changes between simulate and submit, retry.
