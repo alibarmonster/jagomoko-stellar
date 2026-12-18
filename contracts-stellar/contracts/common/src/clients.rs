@@ -63,6 +63,8 @@ pub trait Character {
 #[contractclient(name = "VaultClient")]
 pub trait Vault {
     fn deposit(env: Env, from: Address, creator_id: u64, amount: i128, memo: soroban_sdk::String);
+    fn tip_xlm(env: Env, from: Address, creator_id: u64, amount: i128, memo: soroban_sdk::String);
+    fn quote_xlm(env: Env, amount: i128) -> i128;
     fn fund_treasury(
         env: Env,
         from: Address,

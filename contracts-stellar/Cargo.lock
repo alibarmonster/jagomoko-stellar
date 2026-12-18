@@ -1310,6 +1310,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "mock_reflector"
+version = "0.1.0"
+dependencies = [
+ "common",
+ "soroban-sdk",
+]
+
+[[package]]
 name = "mock_usdc"
 version = "0.1.0"
 dependencies = [
@@ -2113,6 +2121,7 @@ dependencies = [
  "character",
  "common",
  "creator_registry",
+ "mock_reflector",
  "mock_usdc",
  "proptest",
  "soroban-sdk",

@@ -5,6 +5,7 @@
 
 mod storage;
 pub mod usdc;
+pub mod xlm;
 
 use common::{
     clients::{CharacterClient, OracleAsset, RegistryClient},
@@ -22,9 +23,9 @@ mod prop;
 #[cfg(test)]
 mod test;
 
-/// Smallest tip in USD (6 decimals); used by 4b.
+/// Smallest tip in USD (6 decimals).
 pub const MIN_USD: i128 = 1_000_000;
-/// Largest tip in USD (6 decimals); used by 4b.
+/// Largest tip in USD (6 decimals).
 pub const MAX_USD: i128 = 100_000_000;
 
 /// Codes start at 10 to stay clear of `common::CommonError`.
@@ -35,6 +36,11 @@ pub enum Error {
     ZeroAmount = 10,
     NotCreator = 11,
     InsufficientBalance = 12,
+    PriceUnavailable = 13,
+    PriceStale = 14,
+    BadPrice = 15,
+    TipTooSmall = 16,
+    TipTooLarge = 17,
 }
 
 #[contractevent]
@@ -114,6 +120,44 @@ fn require_positive(e: &Env, amount: i128) {
     }
 }
 
+/// Shared tail of every tip: credits the split buckets of `asset`, grants XP for `usd_value`
+/// (6 decimals) to `from` and emits `Deposited`. The tokens must already be in the vault.
+#[allow(clippy::too_many_arguments)]
+fn credit_tip(
+    e: &Env,
+    from: Address,
+    creator_id: u64,
+    asset: Address,
+    amount: i128,
+    usd_value: i128,
+    split: &common::types::Split,
+    memo: String,
+) {
+    let (creator_cut, treasury_cut, community_cut) =
+        usdc::credit_split(e, creator_id, &asset, amount, split);
+    let xp = usdc::xp_for(e, usd_value);
+    if xp > 0 {
+        CharacterClient::new(e, &storage::get_addr(e, DataKey::Character)).grant_xp(
+            &e.current_contract_address(),
+            &from,
+            &xp,
+            &XpKind::Tip,
+        );
+    }
+    Deposited {
+        creator_id,
+        from,
+        asset,
+        amount,
+        usd_value,
+        creator_cut,
+        treasury_cut,
+        community_cut,
+        memo,
+    }
+    .publish(e);
+}
+
 #[contract]
 pub struct SplitVault;
 
@@ -155,30 +199,32 @@ impl SplitVault {
         let split = registry(&e).split_of(&creator_id);
         let usdc = storage::get_addr(&e, DataKey::Usdc);
         TokenClient::new(&e, &usdc).transfer(&from, e.current_contract_address(), &amount);
-        let (creator_cut, treasury_cut, community_cut) =
-            usdc::credit_split(&e, creator_id, &usdc, amount, &split);
+        credit_tip(&e, from, creator_id, usdc, amount, amount, &split, memo);
+    }
 
-        let xp = usdc::xp_for(&e, amount);
-        if xp > 0 {
-            CharacterClient::new(&e, &storage::get_addr(&e, DataKey::Character)).grant_xp(
-                &e.current_contract_address(),
-                &from,
-                &xp,
-                &XpKind::Tip,
-            );
+    /// Tips a creator in XLM (`amount` in stroops), priced in USD by the Reflector oracle.
+    /// The USD value must be within `[MIN_USD, MAX_USD]`. XP is computed from the USD value.
+    pub fn tip_xlm(e: Env, from: Address, creator_id: u64, amount: i128, memo: String) {
+        ttl::bump_instance(&e);
+        from.require_auth();
+        let usd = xlm::usd_value(&e, amount);
+        if usd < MIN_USD {
+            panic_with_error!(&e, Error::TipTooSmall);
         }
-        Deposited {
-            creator_id,
-            from,
-            asset: usdc,
-            amount,
-            usd_value: amount,
-            creator_cut,
-            treasury_cut,
-            community_cut,
-            memo,
+        if usd > MAX_USD {
+            panic_with_error!(&e, Error::TipTooLarge);
         }
-        .publish(&e);
+        let split = registry(&e).split_of(&creator_id);
+        let xlm = storage::get_addr(&e, DataKey::Xlm);
+        TokenClient::new(&e, &xlm).transfer(&from, e.current_contract_address(), &amount);
+        credit_tip(&e, from, creator_id, xlm, amount, usd, &split, memo);
+    }
+
+    /// USD value (6 decimals) of `amount` stroops at the current oracle price. Applies the price
+    /// checks but not the min/max tip limits.
+    pub fn quote_xlm(e: Env, amount: i128) -> i128 {
+        ttl::bump_instance(&e);
+        xlm::usd_value(&e, amount)
     }
 
     /// Sends the whole amount to the creator's community treasury (e.g. failed quest cut).

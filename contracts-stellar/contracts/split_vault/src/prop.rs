@@ -1,7 +1,12 @@
-use crate::usdc::split_amount;
+use crate::{usdc::split_amount, xlm::usd_value, SplitVault};
+use common::clients::OracleAsset;
 use common::types::{Split, BPS};
+use mock_reflector::{MockReflector, MockReflectorClient};
 use proptest::prelude::*;
-use soroban_sdk::Env;
+use soroban_sdk::{
+    testutils::{Address as _, Ledger},
+    Address, Env, Symbol,
+};
 
 proptest! {
     #![proptest_config(ProptestConfig { cases: 256, .. ProptestConfig::default() })]
@@ -22,5 +27,34 @@ proptest! {
         prop_assert_eq!(tr, amount * t as i128 / BPS as i128);
         prop_assert_eq!(co, amount * m as i128 / BPS as i128);
         prop_assert!(c >= 0 && tr >= 0 && co >= 0);
+    }
+
+    #[test]
+    fn prop_quote_monotonic_no_overflow(
+        a in 1i128..=1_000_000_000_000_000,
+        b in 1i128..=1_000_000_000_000_000,
+        price in 1i128..=1_000_000_000_000_000_000,
+        decimals in 7u32..=18,
+    ) {
+        let (lo, hi) = (a.min(b), a.max(b));
+        let e = Env::default();
+        e.ledger().set_timestamp(1_000);
+        let oracle = e.register(MockReflector, (decimals,));
+        MockReflectorClient::new(&e, &oracle).set_price(&price, &1_000);
+        let v = e.register(
+            SplitVault,
+            (
+                &Address::generate(&e),
+                &Address::generate(&e),
+                &Address::generate(&e),
+                &Address::generate(&e),
+                &Address::generate(&e),
+                &oracle,
+                &OracleAsset::Other(Symbol::new(&e, "XLM")),
+            ),
+        );
+        let (q_lo, q_hi) = e.as_contract(&v, || (usd_value(&e, lo), usd_value(&e, hi)));
+        prop_assert!(q_lo >= 0);
+        prop_assert!(q_lo <= q_hi);
     }
 }
