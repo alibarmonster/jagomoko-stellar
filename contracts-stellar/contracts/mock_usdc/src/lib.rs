@@ -162,6 +162,7 @@ pub struct MockUsdc;
 #[contractimpl]
 impl MockUsdc {
     pub fn __constructor(e: Env, admin: Address) {
+        ttl::bump_instance(&e);
         roles::set_admin(&e, &admin);
     }
 
@@ -278,15 +279,18 @@ impl TokenInterface for MockUsdc {
         Burn { from, amount }.publish(&e);
     }
 
-    fn decimals(_e: Env) -> u32 {
+    fn decimals(e: Env) -> u32 {
+        ttl::bump_instance(&e);
         6
     }
 
     fn name(e: Env) -> String {
+        ttl::bump_instance(&e);
         String::from_str(&e, "Mock USDC")
     }
 
     fn symbol(e: Env) -> String {
+        ttl::bump_instance(&e);
         String::from_str(&e, "mUSDC")
     }
 }

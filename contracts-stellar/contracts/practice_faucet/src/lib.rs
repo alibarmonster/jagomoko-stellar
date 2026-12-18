@@ -51,6 +51,7 @@ pub struct PracticeFaucet;
 #[contractimpl]
 impl PracticeFaucet {
     pub fn __constructor(e: Env, token: Address) {
+        ttl::bump_instance(&e);
         e.storage().instance().set(&DataKey::Token, &token);
     }
 
