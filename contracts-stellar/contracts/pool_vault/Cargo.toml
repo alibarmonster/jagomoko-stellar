@@ -1,0 +1,20 @@
+[package]
+name = "pool_vault"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+doctest = false
+
+[dependencies]
+soroban-sdk = { workspace = true }
+common = { workspace = true }
+
+[dev-dependencies]
+soroban-sdk = { workspace = true, features = ["testutils"] }
+mock_usdc = { path = "../mock_usdc" }
+mock_yield_vault = { path = "../mock_yield_vault" }
+mock_lst_leg = { path = "../mock_lst_leg" }
+proptest = "1.12"

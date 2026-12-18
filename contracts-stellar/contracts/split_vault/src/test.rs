@@ -17,19 +17,19 @@ use soroban_sdk::{
     Env, Symbol,
 };
 
-struct Ctx {
-    e: Env,
-    admin: Address,
-    usdc: MockUsdcClient<'static>,
-    xlm: TokenClient<'static>,
-    xlm_admin: StellarAssetClient<'static>,
-    oracle: MockReflectorClient<'static>,
-    reg: CreatorRegistryClient<'static>,
-    chr: CharacterClient<'static>,
-    v: SplitVaultClient<'static>,
-    owner: Address,
+pub(crate) struct Ctx {
+    pub(crate) e: Env,
+    pub(crate) admin: Address,
+    pub(crate) usdc: MockUsdcClient<'static>,
+    pub(crate) xlm: TokenClient<'static>,
+    pub(crate) xlm_admin: StellarAssetClient<'static>,
+    pub(crate) oracle: MockReflectorClient<'static>,
+    pub(crate) reg: CreatorRegistryClient<'static>,
+    pub(crate) chr: CharacterClient<'static>,
+    pub(crate) v: SplitVaultClient<'static>,
+    pub(crate) owner: Address,
     /// creator id 1, split 90/5/5
-    id: u64,
+    pub(crate) id: u64,
 }
 
 fn sp(c: u32, t: u32, m: u32) -> Split {
@@ -40,11 +40,11 @@ fn sp(c: u32, t: u32, m: u32) -> Split {
     }
 }
 
-fn s(e: &Env, v: &str) -> String {
+pub(crate) fn s(e: &Env, v: &str) -> String {
     String::from_str(e, v)
 }
 
-fn setup() -> Ctx {
+pub(crate) fn setup() -> Ctx {
     let e = Env::default();
     e.mock_all_auths();
     let admin = Address::generate(&e);
@@ -96,7 +96,7 @@ fn funded(x: &Ctx, amount: i128) -> Address {
     a
 }
 
-fn grant(x: &Ctx, role: &str) -> Address {
+pub(crate) fn grant(x: &Ctx, role: &str) -> Address {
     let a = Address::generate(&x.e);
     x.v.grant_role(&x.admin, &Symbol::new(&x.e, role), &a);
     a
@@ -660,4 +660,462 @@ fn spend_treasury_xlm() {
             .err(),
         Some(Ok(Error::InsufficientBalance.into()))
     );
+}
+
+// ---- treasury strategy (Task 4c) ----
+
+/// Registers a `mock_yield_vault` over mUSDC (a mUSDC minter) and makes it the strategy.
+pub(crate) fn with_yield_vault(x: &Ctx, apr: u32) -> Address {
+    let sv = x.e.register(
+        mock_yield_vault::MockYieldVault,
+        (&x.admin, &x.usdc.address, apr),
+    );
+    x.usdc.set_minter(&x.admin, &sv, &true);
+    x.v.set_strategy(&x.admin, &Some(sv.clone()));
+    sv
+}
+
+/// Registers the community pool (stable leg + liquid staking leg, no APR) with the vault as
+/// its only depositor, and makes it the strategy.
+pub(crate) fn with_pool(x: &Ctx, fee: u32, lst_bps: u32) -> Address {
+    let usdc = &x.usdc.address;
+    let stable =
+        x.e.register(mock_yield_vault::MockYieldVault, (&x.admin, usdc, 0u32));
+    let leg =
+        x.e.register(mock_lst_leg::MockLstLeg, (&x.admin, usdc, 0u32, fee));
+    let pool = x.e.register(
+        pool_vault::PoolVault,
+        (&x.admin, usdc, &stable, &leg, &x.v.address, lst_bps),
+    );
+    x.usdc.set_minter(&x.admin, &stable, &true);
+    x.usdc.set_minter(&x.admin, &leg, &true);
+    mock_lst_leg::MockLstLegClient::new(&x.e, &leg).bind(&x.admin, &pool);
+    x.v.set_strategy(&x.admin, &Some(pool.clone()));
+    pool
+}
+
+/// Funds the treasury of creator 1 with `amount` and returns a TSPEND holder.
+pub(crate) fn treasury(x: &Ctx, amount: i128) -> Address {
+    let from = funded(x, amount);
+    x.v.fund_treasury(&from, &x.id, &amount, &s(&x.e, "seed"));
+    grant(x, "TSPEND")
+}
+
+fn shares_of(x: &Ctx, id: u64) -> i128 {
+    x.e.as_contract(&x.v.address, || {
+        x.e.storage()
+            .persistent()
+            .get(&DataKey::TShares(id))
+            .unwrap_or(0)
+    })
+}
+
+fn has_event<E: Event>(x: &Ctx, events: &soroban_sdk::testutils::ContractEvents, ev: E) -> bool {
+    events.events().contains(&ev.to_xdr(&x.e, &x.v.address))
+}
+
+#[test]
+fn set_strategy_admin_only_checks_asset_and_emits() {
+    let x = setup();
+    assert_eq!(x.v.strategy(), None);
+    let sv = x.e.register(
+        mock_yield_vault::MockYieldVault,
+        (&x.admin, &x.usdc.address, 0u32),
+    );
+    let nobody = Address::generate(&x.e);
+    assert_eq!(
+        x.v.try_set_strategy(&nobody, &Some(sv.clone())).err(),
+        Some(Ok(common::CommonError::NotAuthorized.into()))
+    );
+    // a strategy over another token is rejected
+    let other_token = x.e.register(MockUsdc, (&x.admin,));
+    let wrong = x.e.register(
+        mock_yield_vault::MockYieldVault,
+        (&x.admin, &other_token, 0u32),
+    );
+    assert_eq!(
+        x.v.try_set_strategy(&x.admin, &Some(wrong)).err(),
+        Some(Ok(Error::WrongAsset.into()))
+    );
+    x.v.set_strategy(&x.admin, &Some(sv.clone()));
+    let events = x.e.events().all();
+    assert!(has_event(
+        &x,
+        &events,
+        StrategySet {
+            strategy: Some(sv.clone())
+        }
+    ));
+    assert_eq!(x.v.strategy(), Some(sv));
+    x.v.set_strategy(&x.admin, &None);
+    let events = x.e.events().all();
+    assert!(has_event(&x, &events, StrategySet { strategy: None }));
+    assert_eq!(x.v.strategy(), None);
+}
+
+#[test]
+fn set_treasury_target_rules() {
+    let x = setup();
+    let ts = grant(&x, "TSPEND");
+    let nobody = Address::generate(&x.e);
+    assert_eq!(
+        x.v.try_set_treasury_target(&nobody, &x.id, &1_000).err(),
+        Some(Ok(common::CommonError::NotAuthorized.into()))
+    );
+    // no strategy yet: only 0 is allowed
+    assert_eq!(
+        x.v.try_set_treasury_target(&ts, &x.id, &1_000).err(),
+        Some(Ok(Error::NoStrategy.into()))
+    );
+    x.v.set_treasury_target(&ts, &x.id, &0);
+    with_yield_vault(&x, 0);
+    assert_eq!(
+        x.v.try_set_treasury_target(&ts, &x.id, &5_001).err(),
+        Some(Ok(Error::InvalidTarget.into()))
+    );
+    // unknown creator: registry's UnknownCreator (#17)
+    assert_eq!(
+        x.v.try_set_treasury_target(&ts, &42, &1_000).err(),
+        Some(Ok(soroban_sdk::Error::from_contract_error(17)))
+    );
+    x.v.set_treasury_target(&ts, &x.id, &5_000);
+    let events = x.e.events().all();
+    assert!(has_event(
+        &x,
+        &events,
+        TreasuryTargetSet {
+            creator_id: x.id,
+            bps: 5_000
+        }
+    ));
+    assert_eq!(x.v.treasury_target_bps(&x.id), 5_000);
+}
+
+#[test]
+fn rebalance_without_strategy_rejected() {
+    let x = setup();
+    assert_eq!(
+        x.v.try_rebalance(&x.id).err(),
+        Some(Ok(Error::NoStrategy.into()))
+    );
+}
+
+#[test]
+fn vault_rebalance_invests_to_target() {
+    let x = setup();
+    let sv = with_yield_vault(&x, 0);
+    let ts = treasury(&x, 1_000_000_000);
+    x.v.set_treasury_target(&ts, &x.id, &4_000);
+    // anyone may rebalance, and the token pull is the vault's own authorization
+    x.e.set_auths(&[]);
+    assert!(x.v.rebalance(&x.id));
+    let events = x.e.events().all();
+    assert!(has_event(
+        &x,
+        &events,
+        TreasuryInvested {
+            creator_id: x.id,
+            assets: 400_000_000,
+            shares: 400_000_000_000
+        }
+    ));
+    let usdc = x.usdc.address.clone();
+    assert_eq!(x.v.buckets(&x.id, &usdc).treasury, 600_000_000);
+    assert_eq!(x.v.invested_value(&x.id), 400_000_000);
+    assert_eq!(x.v.treasury_total(&x.id, &usdc), 1_000_000_000);
+    assert_eq!(shares_of(&x, x.id), 400_000_000_000);
+    assert_eq!(x.usdc.balance(&x.v.address), 600_000_000);
+    assert_eq!(x.usdc.balance(&sv), 400_000_000);
+    // at target: nothing to do
+    assert!(!x.v.rebalance(&x.id));
+}
+
+#[test]
+fn vault_small_drift_skipped() {
+    let x = setup();
+    with_yield_vault(&x, 0);
+    let ts = treasury(&x, 1_000_000_000);
+    x.v.set_treasury_target(&ts, &x.id, &4_000);
+    x.v.rebalance(&x.id);
+    // +10 USDC: target 404, invested 400, the 4 USDC move is under 1% of 1010
+    let from = funded(&x, 10_000_000);
+    x.v.fund_treasury(&from, &x.id, &10_000_000, &s(&x.e, ""));
+    assert!(!x.v.rebalance(&x.id));
+    // a slightly lower target: 1.05 USDC excess, also under 1%
+    x.v.set_treasury_target(&ts, &x.id, &3_950);
+    assert!(!x.v.rebalance(&x.id));
+    assert_eq!(x.v.invested_value(&x.id), 400_000_000);
+    assert_eq!(x.v.buckets(&x.id, &x.usdc.address).treasury, 610_000_000);
+    // 30% of 1010 = 303: 97 USDC comes back
+    x.v.set_treasury_target(&ts, &x.id, &3_000);
+    assert!(x.v.rebalance(&x.id));
+    let events = x.e.events().all();
+    assert!(has_event(
+        &x,
+        &events,
+        TreasuryDivested {
+            creator_id: x.id,
+            assets: 97_000_000,
+            shares: 97_000_000_000
+        }
+    ));
+    assert_eq!(x.v.invested_value(&x.id), 303_000_000);
+    assert_eq!(x.v.buckets(&x.id, &x.usdc.address).treasury, 707_000_000);
+}
+
+#[test]
+fn vault_target_zero_exits_fully() {
+    let x = setup();
+    let sv = with_yield_vault(&x, 800);
+    let ts = treasury(&x, 1_000_000_000);
+    x.v.set_treasury_target(&ts, &x.id, &4_000);
+    x.v.rebalance(&x.id);
+    x.e.ledger()
+        .with_mut(|l| l.timestamp += mock_yield_vault::YEAR);
+    // 8% on the invested 400
+    assert_eq!(x.v.invested_value(&x.id), 431_999_999);
+    let usdc = x.usdc.address.clone();
+    assert_eq!(x.v.treasury_total(&x.id, &usdc), 1_031_999_999);
+    x.v.set_treasury_target(&ts, &x.id, &0);
+    assert!(x.v.rebalance(&x.id));
+    let events = x.e.events().all();
+    assert!(has_event(
+        &x,
+        &events,
+        TreasuryDivested {
+            creator_id: x.id,
+            assets: 431_999_999,
+            shares: 400_000_000_000
+        }
+    ));
+    assert_eq!(shares_of(&x, x.id), 0);
+    assert_eq!(x.v.invested_value(&x.id), 0);
+    assert_eq!(x.v.buckets(&x.id, &usdc).treasury, 1_031_999_999);
+    assert_eq!(x.usdc.balance(&sv), 1); // rounding dust stays with the virtual shares
+    assert!(!x.v.rebalance(&x.id));
+}
+
+#[test]
+fn spend_treasury_pulls_shortfall_from_strategy() {
+    let x = setup();
+    with_yield_vault(&x, 0);
+    let ts = treasury(&x, 1_000_000_000);
+    x.v.set_treasury_target(&ts, &x.id, &4_000);
+    x.v.rebalance(&x.id);
+    let usdc = x.usdc.address.clone();
+    let to = Address::generate(&x.e);
+    // liquid 600, invested 400: the missing 100 is divested first
+    x.v.spend_treasury(&ts, &x.id, &usdc, &to, &700_000_000);
+    let events = x.e.events().all();
+    assert!(has_event(
+        &x,
+        &events,
+        TreasuryDivested {
+            creator_id: x.id,
+            assets: 100_000_000,
+            shares: 100_000_000_000
+        }
+    ));
+    assert!(has_event(
+        &x,
+        &events,
+        TreasurySpent {
+            creator_id: x.id,
+            to: to.clone(),
+            asset: usdc.clone(),
+            amount: 700_000_000
+        }
+    ));
+    assert_eq!(x.usdc.balance(&to), 700_000_000);
+    assert_eq!(x.v.buckets(&x.id, &usdc).treasury, 0);
+    assert_eq!(x.v.invested_value(&x.id), 300_000_000);
+    // more than liquid + invested: everything would be divested but it is still short
+    assert_eq!(
+        x.v.try_spend_treasury(&ts, &x.id, &usdc, &to, &300_000_001)
+            .err(),
+        Some(Ok(Error::InsufficientBalance.into()))
+    );
+    assert_eq!(x.v.invested_value(&x.id), 300_000_000);
+    // exactly everything works
+    x.v.spend_treasury(&ts, &x.id, &usdc, &to, &300_000_000);
+    assert_eq!(x.v.treasury_total(&x.id, &usdc), 0);
+    assert_eq!(shares_of(&x, x.id), 0);
+}
+
+#[test]
+fn set_strategy_blocked_while_invested() {
+    let x = setup();
+    with_yield_vault(&x, 0);
+    let ts = treasury(&x, 1_000_000_000);
+    x.v.set_treasury_target(&ts, &x.id, &1_000);
+    x.v.rebalance(&x.id);
+    let other = x.e.register(
+        mock_yield_vault::MockYieldVault,
+        (&x.admin, &x.usdc.address, 0u32),
+    );
+    assert_eq!(
+        x.v.try_set_strategy(&x.admin, &Some(other.clone())).err(),
+        Some(Ok(Error::StrategyInUse.into()))
+    );
+    assert_eq!(
+        x.v.try_set_strategy(&x.admin, &None).err(),
+        Some(Ok(Error::StrategyInUse.into()))
+    );
+    // once every treasury is out, the strategy can change
+    x.v.exit_strategy(&x.admin, &x.id);
+    x.v.set_strategy(&x.admin, &Some(other.clone()));
+    assert_eq!(x.v.strategy(), Some(other));
+}
+
+#[test]
+fn exit_strategy_admin_only_resets_target_and_divests() {
+    let x = setup();
+    with_yield_vault(&x, 0);
+    let ts = treasury(&x, 1_000_000_000);
+    x.v.set_treasury_target(&ts, &x.id, &2_500);
+    x.v.rebalance(&x.id);
+    assert_eq!(
+        x.v.try_exit_strategy(&ts, &x.id).err(),
+        Some(Ok(common::CommonError::NotAuthorized.into()))
+    );
+    x.v.exit_strategy(&x.admin, &x.id);
+    let events = x.e.events().all();
+    assert!(has_event(
+        &x,
+        &events,
+        TreasuryTargetSet {
+            creator_id: x.id,
+            bps: 0
+        }
+    ));
+    assert!(has_event(
+        &x,
+        &events,
+        TreasuryDivested {
+            creator_id: x.id,
+            assets: 250_000_000,
+            shares: 250_000_000_000
+        }
+    ));
+    assert_eq!(x.v.treasury_target_bps(&x.id), 0);
+    assert_eq!(x.v.invested_value(&x.id), 0);
+    assert_eq!(x.v.buckets(&x.id, &x.usdc.address).treasury, 1_000_000_000);
+    // nothing invested: a second exit is a no-op
+    x.v.exit_strategy(&x.admin, &x.id);
+}
+
+#[test]
+fn treasuries_are_tracked_per_creator() {
+    let x = setup();
+    with_yield_vault(&x, 0);
+    let ts = treasury(&x, 1_000_000_000);
+    let c2 = Address::generate(&x.e);
+    let id2 = x.reg.register(&c2, &s(&x.e, "bob"), &sp(9000, 500, 500));
+    let from = funded(&x, 200_000_000);
+    x.v.fund_treasury(&from, &id2, &200_000_000, &s(&x.e, ""));
+    x.v.set_treasury_target(&ts, &x.id, &5_000);
+    x.v.set_treasury_target(&ts, &id2, &5_000);
+    x.v.rebalance(&x.id);
+    x.v.rebalance(&id2);
+    assert_eq!(x.v.invested_value(&x.id), 500_000_000);
+    assert_eq!(x.v.invested_value(&id2), 100_000_000);
+    x.v.exit_strategy(&x.admin, &x.id);
+    // creator 2 is still invested, so the strategy stays locked
+    assert_eq!(
+        x.v.try_set_strategy(&x.admin, &None).err(),
+        Some(Ok(Error::StrategyInUse.into()))
+    );
+    assert_eq!(x.v.invested_value(&id2), 100_000_000);
+}
+
+#[test]
+fn treasury_total_xlm_is_liquid_only() {
+    let x = setup();
+    with_yield_vault(&x, 0);
+    let tipper = xlm_funded(&x, HUNDRED_XLM);
+    x.v.tip_xlm(&tipper, &x.id, &HUNDRED_XLM, &s(&x.e, ""));
+    let ts = treasury(&x, 1_000_000_000);
+    x.v.set_treasury_target(&ts, &x.id, &5_000);
+    x.v.rebalance(&x.id);
+    assert_eq!(x.v.treasury_total(&x.id, &x.xlm.address), 50_000_000);
+    assert_eq!(x.v.treasury_total(&x.id, &x.usdc.address), 1_000_000_000);
+}
+
+#[test]
+fn treasury_strategy_ttl_is_extended() {
+    let x = setup();
+    with_yield_vault(&x, 0);
+    let ts = treasury(&x, 1_000_000_000);
+    x.v.set_treasury_target(&ts, &x.id, &4_000);
+    x.v.rebalance(&x.id);
+    x.e.as_contract(&x.v.address, || {
+        for key in [DataKey::TShares(x.id), DataKey::Target(x.id)] {
+            assert_eq!(
+                x.e.storage().persistent().get_ttl(&key),
+                common::ttl::EXTEND_TO
+            );
+        }
+    });
+}
+
+#[test]
+fn community_pool_as_strategy_end_to_end() {
+    use soroban_sdk::{testutils::MockAuth, testutils::MockAuthInvoke, IntoVal};
+    let x = setup();
+    let pool = with_pool(&x, 20, 3_000);
+    let pool_c = pool_vault::PoolVaultClient::new(&x.e, &pool);
+    let ts = treasury(&x, 1_000_000_000);
+    x.v.set_treasury_target(&ts, &x.id, &4_000);
+    let usdc = x.usdc.address.clone();
+
+    // invest through the pool with only the contracts' own authorizations
+    x.e.set_auths(&[]);
+    assert!(x.v.rebalance(&x.id));
+    let events = x.e.events().all();
+    // 280 to token staking, 120 to liquid staking worth 119.76: shares for 399.76
+    assert!(has_event(
+        &x,
+        &events,
+        TreasuryInvested {
+            creator_id: x.id,
+            assets: 400_000_000,
+            shares: 399_760_000_000
+        }
+    ));
+    assert_eq!(pool_c.balance(&x.v.address), 399_760_000_000);
+    assert_eq!(x.v.invested_value(&x.id), 399_760_000);
+    assert_eq!(x.v.treasury_total(&x.id, &usdc), 999_760_000);
+
+    // a spend larger than the liquid part pulls the shortfall back out of the pool;
+    // only the spender signs, the vault -> pool -> legs calls use contract auth
+    let to = Address::generate(&x.e);
+    x.e.mock_auths(&[MockAuth {
+        address: &ts,
+        invoke: &MockAuthInvoke {
+            contract: &x.v.address,
+            fn_name: "spend_treasury",
+            args: (&ts, x.id, &usdc, &to, 700_000_000i128).into_val(&x.e),
+            sub_invokes: &[],
+        },
+    }]);
+    x.v.spend_treasury(&ts, &x.id, &usdc, &to, &700_000_000);
+    assert_eq!(x.usdc.balance(&to), 700_000_000);
+    assert_eq!(x.v.buckets(&x.id, &usdc).treasury, 0);
+    assert_eq!(x.v.invested_value(&x.id), 299_760_000);
+
+    // full exit: the liquid staking leg leaves through its instant door
+    x.e.mock_auths(&[MockAuth {
+        address: &x.admin,
+        invoke: &MockAuthInvoke {
+            contract: &x.v.address,
+            fn_name: "exit_strategy",
+            args: (&x.admin, x.id).into_val(&x.e),
+            sub_invokes: &[],
+        },
+    }]);
+    x.v.exit_strategy(&x.admin, &x.id);
+    assert_eq!(x.v.buckets(&x.id, &usdc).treasury, 299_760_000);
+    assert_eq!(x.v.invested_value(&x.id), 0);
+    assert_eq!(pool_c.total_supply(), 0);
+    assert_eq!(pool_c.total_assets(), 0);
 }

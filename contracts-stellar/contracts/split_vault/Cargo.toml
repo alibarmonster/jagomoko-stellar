@@ -19,3 +19,6 @@ mock_usdc = { path = "../mock_usdc" }
 mock_reflector = { path = "../mock_reflector" }
 creator_registry = { path = "../creator_registry" }
 character = { path = "../character" }
+mock_yield_vault = { path = "../mock_yield_vault" }
+mock_lst_leg = { path = "../mock_lst_leg" }
+pool_vault = { path = "../pool_vault" }

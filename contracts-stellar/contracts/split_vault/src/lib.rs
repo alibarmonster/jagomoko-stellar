@@ -1,16 +1,18 @@
 //! Every tip lands here and is split into creator / treasury / community buckets.
 //! Port of the deposit, split and payout half of `SplitVault.sol` (USDC flows).
-//! Task 4b adds XLM tips (Reflector price), Task 4c the treasury strategy.
+//! Task 4b adds XLM tips (Reflector price), Task 4c the treasury strategy (`strategy.rs`).
 #![no_std]
 
 mod storage;
+pub mod strategy;
 pub mod usdc;
 pub mod xlm;
 
 use common::{
-    clients::{CharacterClient, OracleAsset, RegistryClient},
+    clients::{CharacterClient, OracleAsset, RegistryClient, Vault4626Client},
+    math::mul_div_floor_or_err,
     roles, ttl,
-    types::{Buckets, XpKind},
+    types::{Buckets, XpKind, BPS},
 };
 use soroban_sdk::{
     contract, contracterror, contractevent, contractimpl, panic_with_error, token::TokenClient,
@@ -41,6 +43,10 @@ pub enum Error {
     BadPrice = 15,
     TipTooSmall = 16,
     TipTooLarge = 17,
+    InvalidTarget = 18,
+    NoStrategy = 19,
+    StrategyInUse = 20,
+    WrongAsset = 21,
 }
 
 #[contractevent]
@@ -100,6 +106,39 @@ pub struct CommunitySpent {
     #[topic]
     pub to: Address,
     pub amount: i128,
+}
+
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct StrategySet {
+    #[topic]
+    pub strategy: Option<Address>,
+}
+
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct TreasuryTargetSet {
+    #[topic]
+    pub creator_id: u64,
+    pub bps: u32,
+}
+
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct TreasuryInvested {
+    #[topic]
+    pub creator_id: u64,
+    pub assets: i128,
+    pub shares: i128,
+}
+
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct TreasuryDivested {
+    #[topic]
+    pub creator_id: u64,
+    pub assets: i128,
+    pub shares: i128,
 }
 
 fn tspend(e: &Env) -> Symbol {
@@ -275,7 +314,8 @@ impl SplitVault {
         amount
     }
 
-    /// Pays `amount` out of the liquid treasury bucket. Role `TSPEND`.
+    /// Pays `amount` out of the treasury bucket of `asset`. Role `TSPEND`. For USDC a shortfall
+    /// in the liquid part is divested from the strategy first.
     pub fn spend_treasury(
         e: Env,
         caller: Address,
@@ -288,8 +328,15 @@ impl SplitVault {
         roles::require_role(&e, tspend(&e), &caller);
         require_positive(&e, amount);
         let mut b = storage::buckets(&e, creator_id, &asset);
-        // Task 4c seam: when `b.treasury < amount`, pull the shortfall out of the strategy
-        // here (divest into the liquid bucket) before this check.
+        // A USDC spend larger than the liquid part pulls the shortfall out of the strategy
+        // first, so an approved spend is never stranded.
+        if b.treasury < amount && asset == storage::get_addr(&e, DataKey::Usdc) {
+            if strategy::shares(&e, creator_id) == 0 {
+                panic_with_error!(&e, Error::InsufficientBalance);
+            }
+            strategy::divest_assets(&e, creator_id, amount - b.treasury);
+            b = storage::buckets(&e, creator_id, &asset);
+        }
         if b.treasury < amount {
             panic_with_error!(&e, Error::InsufficientBalance);
         }
@@ -332,6 +379,115 @@ impl SplitVault {
         }
         .publish(&e);
         paid
+    }
+
+    // ---- treasury yield ----
+
+    /// Admin picks the one strategy every treasury uses (`None` clears it). It can only change
+    /// while nothing is invested (`StrategyInUse`) and must be over USDC (`WrongAsset`).
+    pub fn set_strategy(e: Env, admin: Address, strategy: Option<Address>) {
+        ttl::bump_instance(&e);
+        roles::require_admin(&e, &admin);
+        if strategy::total_shares(&e) != 0 {
+            panic_with_error!(&e, Error::StrategyInUse);
+        }
+        if let Some(s) = &strategy {
+            if Vault4626Client::new(&e, s).asset() != storage::get_addr(&e, DataKey::Usdc) {
+                panic_with_error!(&e, Error::WrongAsset);
+            }
+        }
+        strategy::set_strategy(&e, &strategy);
+        StrategySet { strategy }.publish(&e);
+    }
+
+    /// Role `TSPEND`. How much of the USDC treasury should be invested, at most
+    /// `MAX_INVEST_BPS`; non-zero needs a strategy. Takes effect on `rebalance`.
+    pub fn set_treasury_target(e: Env, caller: Address, creator_id: u64, bps: u32) {
+        ttl::bump_instance(&e);
+        roles::require_role(&e, tspend(&e), &caller);
+        if bps > strategy::MAX_INVEST_BPS {
+            panic_with_error!(&e, Error::InvalidTarget);
+        }
+        if bps != 0 && strategy::strategy(&e).is_none() {
+            panic_with_error!(&e, Error::NoStrategy);
+        }
+        registry(&e).owner_of(&creator_id); // existence check, panics UnknownCreator
+        strategy::set_target_bps(&e, creator_id, bps);
+        TreasuryTargetSet { creator_id, bps }.publish(&e);
+    }
+
+    /// Moves the USDC treasury toward its target allocation. Anyone can call it. Drift under
+    /// `MIN_REBALANCE_BPS` of the treasury is ignored, except that a target of zero always
+    /// exits fully. Returns whether anything moved.
+    pub fn rebalance(e: Env, creator_id: u64) -> bool {
+        ttl::bump_instance(&e);
+        strategy::require_strategy(&e);
+        let usdc = storage::get_addr(&e, DataKey::Usdc);
+        let invested = strategy::invested_value(&e, creator_id);
+        let total = storage::buckets(&e, creator_id, &usdc).treasury + invested;
+        let bps = strategy::target_bps(&e, creator_id);
+        let target = mul_div_floor_or_err(&e, total, bps as i128, BPS as i128);
+        let min_move =
+            mul_div_floor_or_err(&e, total, strategy::MIN_REBALANCE_BPS as i128, BPS as i128);
+        if target > invested {
+            let delta = target - invested;
+            if delta < min_move {
+                return false;
+            }
+            strategy::invest(&e, creator_id, delta);
+            return true;
+        }
+        if invested > target {
+            if bps == 0 {
+                strategy::divest_shares(&e, creator_id, strategy::shares(&e, creator_id));
+                return true;
+            }
+            let excess = invested - target;
+            if excess < min_move {
+                return false;
+            }
+            strategy::divest_assets(&e, creator_id, excess);
+            return true;
+        }
+        false
+    }
+
+    /// Admin only. Safety valve: pulls a treasury fully out of the strategy and sets its
+    /// target to 0.
+    pub fn exit_strategy(e: Env, admin: Address, creator_id: u64) {
+        ttl::bump_instance(&e);
+        roles::require_admin(&e, &admin);
+        strategy::set_target_bps(&e, creator_id, 0);
+        TreasuryTargetSet { creator_id, bps: 0 }.publish(&e);
+        strategy::divest_shares(&e, creator_id, strategy::shares(&e, creator_id));
+    }
+
+    /// What the invested part of a creator's USDC treasury would pay out right now.
+    pub fn invested_value(e: Env, creator_id: u64) -> i128 {
+        ttl::bump_instance(&e);
+        strategy::invested_value(&e, creator_id)
+    }
+
+    /// Liquid + invested for USDC, liquid only for any other asset. This is the number the
+    /// community actually has.
+    pub fn treasury_total(e: Env, creator_id: u64, asset: Address) -> i128 {
+        ttl::bump_instance(&e);
+        let liquid = storage::buckets(&e, creator_id, &asset).treasury;
+        if asset == storage::get_addr(&e, DataKey::Usdc) {
+            liquid + strategy::invested_value(&e, creator_id)
+        } else {
+            liquid
+        }
+    }
+
+    pub fn treasury_target_bps(e: Env, creator_id: u64) -> u32 {
+        ttl::bump_instance(&e);
+        strategy::target_bps(&e, creator_id)
+    }
+
+    pub fn strategy(e: Env) -> Option<Address> {
+        ttl::bump_instance(&e);
+        strategy::strategy(&e)
     }
 
     pub fn buckets(e: Env, creator_id: u64, asset: Address) -> Buckets {

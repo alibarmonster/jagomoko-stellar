@@ -1,6 +1,5 @@
-//! Cross-contract client traits shared by several contracts. Later tasks append the client trait
-//! of each contract they own here (Registry, Character, Vault, Jury, ...). Only the Reflector
-//! oracle (SEP-40) client exists so far.
+//! Cross-contract client traits shared by several contracts. Each task appends the client trait
+//! of the contracts it owns here (Registry, Character, Vault, Vault4626, LstLeg, Jury, ...).
 use soroban_sdk::{contractclient, contracttype, Address, Env, Symbol};
 
 /// Reflector asset identifier.
@@ -95,4 +94,53 @@ pub trait Vault {
         amount: i128,
     ) -> i128;
     fn buckets(env: Env, creator_id: u64, asset: Address) -> crate::types::Buckets;
+    fn set_strategy(env: Env, admin: Address, strategy: Option<Address>);
+    fn set_treasury_target(env: Env, caller: Address, creator_id: u64, bps: u32);
+    fn rebalance(env: Env, creator_id: u64) -> bool;
+    fn exit_strategy(env: Env, admin: Address, creator_id: u64);
+    fn invested_value(env: Env, creator_id: u64) -> i128;
+    fn treasury_total(env: Env, creator_id: u64, asset: Address) -> i128;
+    fn treasury_target_bps(env: Env, creator_id: u64) -> u32;
+    fn strategy(env: Env) -> Option<Address>;
+}
+
+/// The mint entrypoint of `mock_usdc` (the strategies mint their simulated yield).
+#[contractclient(name = "MintClient")]
+pub trait Mint {
+    fn mint(env: Env, minter: Address, to: Address, amount: i128);
+}
+
+/// ERC-4626-style vault over one asset, decimals offset 3 (`mock_yield_vault`, `pool_vault`).
+/// `deposit` pulls `assets` from `from` with `token.transfer(from, vault, assets)`, so a
+/// contract depositor calls `common::auth::authorize_transfer` first.
+#[contractclient(name = "Vault4626Client")]
+pub trait Vault4626 {
+    fn asset(env: Env) -> Address;
+    /// Returns the shares minted to `from`.
+    fn deposit(env: Env, from: Address, assets: i128) -> i128;
+    /// Returns the assets paid to `to`.
+    fn redeem(env: Env, owner: Address, shares: i128, to: Address) -> i128;
+    /// Returns the shares burned (rounded up).
+    fn withdraw(env: Env, owner: Address, assets: i128, to: Address) -> i128;
+    fn preview_redeem(env: Env, shares: i128) -> i128;
+    /// Rounded up.
+    fn preview_withdraw(env: Env, assets: i128) -> i128;
+    fn preview_deposit(env: Env, assets: i128) -> i128;
+    fn balance(env: Env, owner: Address) -> i128;
+    fn total_assets(env: Env) -> i128;
+    fn total_supply(env: Env) -> i128;
+}
+
+/// Liquid staking leg of `pool_vault` (`mock_lst_leg`). Only the bound pool moves money.
+#[contractclient(name = "LstLegClient")]
+pub trait LstLeg {
+    fn asset(env: Env) -> Address;
+    fn bind(env: Env, admin: Address, pool: Address);
+    fn deposit(env: Env, pool: Address, usd_in: i128);
+    fn withdraw(env: Env, pool: Address, usd_out: i128, to: Address);
+    fn total_value(env: Env) -> i128;
+    fn preview_value_added(env: Env, usd_in: i128) -> i128;
+    fn apr_bps(env: Env) -> u32;
+    fn instant_fee_bps(env: Env) -> u32;
+    fn unbonding_period(env: Env) -> u64;
 }

@@ -13,6 +13,14 @@ pub enum DataKey {
     Oracle,
     OracleAsset,
     Bal(u64, Address),
+    /// `Option<Address>`: the strategy every treasury allocation goes into (instance)
+    Strategy,
+    /// strategy shares held for all treasuries together (instance)
+    TotalShares,
+    /// strategy shares held for one creator's treasury (persistent)
+    TShares(u64),
+    /// share of the treasury the community wants invested, bps (persistent)
+    Target(u64),
 }
 
 pub fn get_addr(e: &Env, key: DataKey) -> Address {

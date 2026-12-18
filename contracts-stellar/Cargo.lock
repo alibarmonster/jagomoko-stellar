@@ -1310,6 +1310,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "mock_lst_leg"
+version = "0.1.0"
+dependencies = [
+ "common",
+ "mock_usdc",
+ "soroban-sdk",
+]
+
+[[package]]
 name = "mock_reflector"
 version = "0.1.0"
 dependencies = [
@@ -1322,6 +1331,15 @@ name = "mock_usdc"
 version = "0.1.0"
 dependencies = [
  "common",
+ "soroban-sdk",
+]
+
+[[package]]
+name = "mock_yield_vault"
+version = "0.1.0"
+dependencies = [
+ "common",
+ "mock_usdc",
  "soroban-sdk",
 ]
 
@@ -1429,6 +1447,18 @@ checksum = "451913da69c775a56034ea8d9003d27ee8948e12443eae7c038ba100a4f21cb7"
 dependencies = [
  "der 0.8.3",
  "spki 0.8.1",
+]
+
+[[package]]
+name = "pool_vault"
+version = "0.1.0"
+dependencies = [
+ "common",
+ "mock_lst_leg",
+ "mock_usdc",
+ "mock_yield_vault",
+ "proptest",
+ "soroban-sdk",
 ]
 
 [[package]]
@@ -2121,8 +2151,11 @@ dependencies = [
  "character",
  "common",
  "creator_registry",
+ "mock_lst_leg",
  "mock_reflector",
  "mock_usdc",
+ "mock_yield_vault",
+ "pool_vault",
  "proptest",
  "soroban-sdk",
 ]

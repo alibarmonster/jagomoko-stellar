@@ -18,7 +18,8 @@ pub fn admin(e: &Env) -> Address {
     e.storage().instance().get(&DataKey::Admin).unwrap()
 }
 
-fn require_admin(e: &Env, admin_addr: &Address) {
+/// `admin_addr.require_auth()`, then panics with `NotAuthorized` unless it is the admin.
+pub fn require_admin(e: &Env, admin_addr: &Address) {
     admin_addr.require_auth();
     if *admin_addr != admin(e) {
         panic_with_error!(e, CommonError::NotAuthorized);
@@ -27,6 +28,11 @@ fn require_admin(e: &Env, admin_addr: &Address) {
 
 pub fn grant(e: &Env, admin_addr: &Address, role: Symbol, who: &Address) {
     require_admin(e, admin_addr);
+    grant_unchecked(e, role, who);
+}
+
+/// Grants without any auth check. Only for constructors (initial roles).
+pub fn grant_unchecked(e: &Env, role: Symbol, who: &Address) {
     let key = DataKey::Role(role, who.clone());
     e.storage().persistent().set(&key, &true);
     ttl::bump_persistent(e, &key);
