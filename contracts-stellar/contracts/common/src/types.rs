@@ -1,4 +1,4 @@
-use soroban_sdk::contracttype;
+use soroban_sdk::{contracttype, Address, Vec};
 
 /// Basis-point denominator (100%).
 pub const BPS: u32 = 10_000;
@@ -50,4 +50,20 @@ pub struct Buckets {
     pub creator: i128,
     pub treasury: i128,
     pub community: i128,
+}
+
+/// A `jury` case as returned by `jury::get_case`. `opened_at` stays 0 until the client seats the
+/// jurors (`jury::seat`); `jurors` is empty until then.
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Case {
+    pub client: Address,
+    pub market_id: u64,
+    pub creator_id: u64,
+    pub opened_at: u64,
+    pub resolved: bool,
+    pub verdict: Verdict,
+    pub yes_votes: u32,
+    pub no_votes: u32,
+    pub jurors: Vec<Address>,
 }

@@ -1,6 +1,6 @@
 //! Cross-contract client traits shared by several contracts. Each task appends the client trait
 //! of the contracts it owns here (Registry, Character, Vault, Vault4626, LstLeg, Jury, ...).
-use soroban_sdk::{contractclient, contracttype, Address, Env, Symbol};
+use soroban_sdk::{contractclient, contracttype, Address, Env, Symbol, Vec};
 
 /// Reflector asset identifier.
 #[contracttype]
@@ -143,4 +143,25 @@ pub trait LstLeg {
     fn apr_bps(env: Env) -> u32;
     fn instant_fee_bps(env: Env) -> u32;
     fn unbonding_period(env: Env) -> u64;
+}
+
+/// Client of `jury`. Selection is two-step because Soroban forbids re-entry: the client calls
+/// `open_case` (role `CLIENT`) to get candidates, drops its own participants locally, then calls
+/// `seat` with at most `jurors_per_case` of them.
+#[contractclient(name = "JuryClient")]
+pub trait Jury {
+    /// Returns `(case_id, candidates)`.
+    fn open_case(env: Env, client: Address, market_id: u64, creator_id: u64)
+        -> (u64, Vec<Address>);
+    fn seat(env: Env, client: Address, case_id: u64, jurors: Vec<Address>);
+    fn get_case(env: Env, case_id: u64) -> crate::types::Case;
+    fn jurors_per_case(env: Env) -> u32;
+}
+
+/// Implemented by every jury client (quests, battles). The jury calls `on_jury_verdict` last in
+/// `resolve`; the implementation must check its caller with `stored_jury.require_auth()`.
+#[contractclient(name = "ClientCallbackClient")]
+pub trait ClientCallback {
+    fn is_participant(env: Env, market_id: u64, account: Address) -> bool;
+    fn on_jury_verdict(env: Env, market_id: u64, verdict: crate::types::Verdict);
 }

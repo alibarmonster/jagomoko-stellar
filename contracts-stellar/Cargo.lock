@@ -1223,6 +1223,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "jury"
+version = "0.1.0"
+dependencies = [
+ "character",
+ "common",
+ "creator_registry",
+ "mock_reflector",
+ "mock_usdc",
+ "soroban-sdk",
+ "split_vault",
+]
+
+[[package]]
 name = "k256"
 version = "0.13.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"

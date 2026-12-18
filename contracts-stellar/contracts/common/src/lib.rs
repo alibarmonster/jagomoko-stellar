@@ -5,6 +5,7 @@ pub mod accrual;
 pub mod auth;
 pub mod clients;
 pub mod math;
+pub mod resolver;
 pub mod roles;
 pub mod shares;
 pub mod ttl;
@@ -13,7 +14,8 @@ pub mod types;
 use soroban_sdk::contracterror;
 
 /// Errors raised by the helpers in this crate. Contracts that call them surface these codes as is,
-/// so contract-specific error enums should start above 2.
+/// so contract-specific error enums start at 10. Codes in use across `common`:
+/// 1-2 `CommonError`, 3-5 [`resolver::ResolverError`].
 #[contracterror]
 #[derive(Copy, Clone, Debug, Eq, PartialEq, PartialOrd, Ord)]
 #[repr(u32)]
