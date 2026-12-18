@@ -1,0 +1,20 @@
+[package]
+name = "split_vault"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+doctest = false
+
+[dependencies]
+soroban-sdk = { workspace = true }
+common = { workspace = true }
+
+[dev-dependencies]
+soroban-sdk = { workspace = true, features = ["testutils"] }
+proptest = "1.12"
+mock_usdc = { path = "../mock_usdc" }
+creator_registry = { path = "../creator_registry" }
+character = { path = "../character" }

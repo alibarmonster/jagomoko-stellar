@@ -42,3 +42,12 @@ pub struct Split {
     pub treasury_bps: u32,
     pub community_bps: u32,
 }
+
+/// Per-`(creator, asset)` balances held by `split_vault`. `treasury` is the LIQUID part only.
+#[contracttype]
+#[derive(Copy, Clone, Debug, Eq, PartialEq)]
+pub struct Buckets {
+    pub creator: i128,
+    pub treasury: i128,
+    pub community: i128,
+}

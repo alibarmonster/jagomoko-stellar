@@ -58,3 +58,39 @@ pub trait Character {
     fn voting_weight(env: Env, player: Address) -> u64;
     fn xp_of(env: Env, player: Address) -> u64;
 }
+
+/// Client of `split_vault`.
+#[contractclient(name = "VaultClient")]
+pub trait Vault {
+    fn deposit(env: Env, from: Address, creator_id: u64, amount: i128, memo: soroban_sdk::String);
+    fn fund_treasury(
+        env: Env,
+        from: Address,
+        creator_id: u64,
+        amount: i128,
+        reason: soroban_sdk::String,
+    );
+    fn withdraw_creator(
+        env: Env,
+        owner: Address,
+        creator_id: u64,
+        asset: Address,
+        to: Address,
+    ) -> i128;
+    fn spend_treasury(
+        env: Env,
+        caller: Address,
+        creator_id: u64,
+        asset: Address,
+        to: Address,
+        amount: i128,
+    );
+    fn spend_community(
+        env: Env,
+        caller: Address,
+        creator_id: u64,
+        to: Address,
+        amount: i128,
+    ) -> i128;
+    fn buckets(env: Env, creator_id: u64, asset: Address) -> crate::types::Buckets;
+}
