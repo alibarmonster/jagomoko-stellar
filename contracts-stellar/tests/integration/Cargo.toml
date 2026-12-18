@@ -1,0 +1,23 @@
+[package]
+name = "integration"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+# Cross-contract tests over the real contracts (native, testutils). Nothing here is deployed.
+[lib]
+crate-type = ["rlib"]
+doctest = false
+
+[dependencies]
+
+[dev-dependencies]
+soroban-sdk = { workspace = true, features = ["testutils"] }
+common = { workspace = true }
+mock_usdc = { path = "../../contracts/mock_usdc" }
+mock_reflector = { path = "../../contracts/mock_reflector" }
+creator_registry = { path = "../../contracts/creator_registry" }
+character = { path = "../../contracts/character" }
+split_vault = { path = "../../contracts/split_vault" }
+jury = { path = "../../contracts/jury" }
+quest_escrow = { path = "../../contracts/quest_escrow" }
