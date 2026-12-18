@@ -840,3 +840,22 @@ fn open_case_scans_at_most_64() {
     assert_eq!(cands.len(), MAX_SCAN / 2);
     assert!(cands.iter().all(|c| x.j.is_eligible(&c)));
 }
+
+#[test]
+fn open_case_start_is_deterministic() {
+    // The same (case_id, market_id, client) over the same pool picks the same candidates, in two
+    // fresh envs. Candidates are compared by their position in the pool.
+    let run = || {
+        let x = setup();
+        let judges: std::vec::Vec<Address> = (0..12).map(|_| judge(&x)).collect();
+        let (case_id, cands) = open(&x);
+        assert_eq!(case_id, 1);
+        cands
+            .iter()
+            .map(|c| judges.iter().position(|j| *j == c).unwrap())
+            .collect::<std::vec::Vec<_>>()
+    };
+    let first = run();
+    assert_eq!(first.len(), 9);
+    assert_eq!(first, run());
+}

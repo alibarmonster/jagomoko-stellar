@@ -3,7 +3,9 @@
 //! `open_case` returns eligible candidates, the client drops its own participants locally and
 //! `seat`s at most `jurors_per_case` of them. Majority jurors earn XP plus a fee from the
 //! creator's community pool, minority and absent jurors lose XP, tie / no votes => Invalid.
-//! Randomness is `env.prng()`, which validators can bias; production should use a VRF.
+//! Selection is deterministic (start index = hash of case id, market id and client), so it is
+//! predictable and footprint-stable between simulation and execution; production needs a VRF or
+//! commit-reveal.
 #![no_std]
 
 use common::{
@@ -12,8 +14,8 @@ use common::{
     types::{Case, Role, Verdict, XpKind},
 };
 use soroban_sdk::{
-    contract, contracterror, contractevent, contractimpl, contracttype, panic_with_error, Address,
-    Env, IntoVal, Symbol, TryFromVal, Val, Vec,
+    contract, contracterror, contractevent, contractimpl, contracttype, panic_with_error, xdr::ToXdr,
+    Address, Bytes, Env, IntoVal, Symbol, TryFromVal, Val, Vec,
 };
 
 #[cfg(test)]
@@ -284,7 +286,10 @@ impl Jury {
     // ---- cases ----
 
     /// Role `CLIENT`. Opens a case and returns up to `jurors_per_case * 3` currently eligible
-    /// pool members, scanning at most 64 entries from a `prng` start index (wrapping). Emits
+    /// pool members, scanning at most 64 entries from a deterministic start index (wrapping): the first 8 bytes of
+    /// `sha256(case_id ‖ market_id ‖ client xdr)` modulo the pool size. Deterministic means
+    /// predictable (production needs a VRF or commit-reveal), but simulation and execution touch
+    /// the same entries. Emits
     /// nothing: the client filters out its own participants and calls `seat`.
     pub fn open_case(
         e: Env,
@@ -302,7 +307,11 @@ impl Jury {
         if n > 0 {
             let want = inst::<u32>(&e, &DataKey::JurorsPerCase).saturating_mul(CANDIDATE_FACTOR);
             let chr = character(&e);
-            let start: u64 = e.prng().gen_range::<u64>(0..n as u64);
+            let mut seed = Bytes::from_array(&e, &case_id.to_be_bytes());
+            seed.extend_from_array(&market_id.to_be_bytes());
+            seed.append(&client.clone().to_xdr(&e));
+            let h = e.crypto().sha256(&seed).to_array();
+            let start = u64::from_be_bytes(h[..8].try_into().unwrap()) % n as u64;
             for i in 0..n.min(MAX_SCAN) {
                 if candidates.len() >= want {
                     break;
