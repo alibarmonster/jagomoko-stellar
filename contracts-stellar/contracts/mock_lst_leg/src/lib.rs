@@ -9,7 +9,7 @@
 #![no_std]
 
 use common::{
-    clients::MintClient,
+    accrual,
     math::{mul_div_ceil_or_err, mul_div_floor_or_err},
     roles, ttl,
     types::BPS,
@@ -22,11 +22,9 @@ use soroban_sdk::{
 #[cfg(test)]
 mod test;
 
-/// Demo knob, same cap as `MockLST.sol`.
-pub const MAX_APR_BPS: u32 = 1_000_000;
+pub use common::accrual::{MAX_APR_BPS, YEAR_SECONDS as YEAR};
+/// Same cap as `MockLST.sol`.
 pub const MAX_INSTANT_FEE_BPS: u32 = 100;
-/// Seconds in the 365-day year the APR is quoted over.
-pub const YEAR: u64 = 31_536_000;
 
 /// Codes start at 10 to stay clear of `common::CommonError`.
 #[contracterror]
@@ -47,7 +45,6 @@ enum DataKey {
     Usdc,
     Apr,
     Fee,
-    LastAccrual,
     Pool,
 }
 
@@ -86,27 +83,13 @@ fn principal(e: &Env) -> i128 {
     TokenClient::new(e, &usdc(e)).balance(&e.current_contract_address())
 }
 
-/// `principal * apr * dt / (BPS * YEAR)`: rewards since the last accrual, not minted yet.
+/// Rewards on the principal since the last accrual, not minted yet (`common::accrual`).
 fn pending(e: &Env) -> i128 {
-    let last: u64 = e.storage().instance().get(&DataKey::LastAccrual).unwrap();
-    let dt = e.ledger().timestamp().saturating_sub(last) as i128;
-    mul_div_floor_or_err(
-        e,
-        principal(e),
-        apr(e) as i128 * dt,
-        BPS as i128 * YEAR as i128,
-    )
+    accrual::pending(e, &usdc(e), apr(e))
 }
 
 fn accrue(e: &Env) {
-    let minted = pending(e);
-    e.storage()
-        .instance()
-        .set(&DataKey::LastAccrual, &e.ledger().timestamp());
-    if minted > 0 {
-        let me = e.current_contract_address();
-        MintClient::new(e, &usdc(e)).mint(&me, &me, &minted);
-    }
+    accrual::accrue(e, &usdc(e), apr(e));
 }
 
 /// What `gross` principal pays through the instant door: `gross * (BPS - fee) / BPS`.
@@ -137,7 +120,7 @@ impl MockLstLeg {
         s.set(&DataKey::Usdc, &usdc);
         s.set(&DataKey::Apr, &apr_bps);
         s.set(&DataKey::Fee, &instant_fee_bps);
-        s.set(&DataKey::LastAccrual, &e.ledger().timestamp());
+        accrual::start(&e);
         ttl::bump_instance(&e);
     }
 

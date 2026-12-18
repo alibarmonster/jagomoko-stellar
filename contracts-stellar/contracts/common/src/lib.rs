@@ -1,10 +1,12 @@
 //! Shared helpers for every jagomoko Soroban contract. This is an rlib, not a deployed contract.
 #![no_std]
 
+pub mod accrual;
 pub mod auth;
 pub mod clients;
 pub mod math;
 pub mod roles;
+pub mod shares;
 pub mod ttl;
 pub mod types;
 

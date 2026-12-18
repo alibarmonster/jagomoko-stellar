@@ -68,30 +68,6 @@ pub fn mul_div_ceil_or_err(e: &Env, a: i128, b: i128, d: i128) -> i128 {
     }
 }
 
-/// Virtual shares of an ERC-4626 vault with decimals offset 3 (`10^3`): an empty vault mints
-/// 1000 shares per asset unit, which defeats the first-depositor inflation attack.
-pub const VIRTUAL_SHARES: i128 = 1_000;
-
-/// Shares for `assets`: `assets * (supply + 1000) / (total_assets + 1)`, floor or ceil.
-pub fn to_shares(e: &Env, assets: i128, supply: i128, total_assets: i128, ceil: bool) -> i128 {
-    let (b, d) = (supply + VIRTUAL_SHARES, total_assets + 1);
-    if ceil {
-        mul_div_ceil_or_err(e, assets, b, d)
-    } else {
-        mul_div_floor_or_err(e, assets, b, d)
-    }
-}
-
-/// Assets for `shares`: `shares * (total_assets + 1) / (supply + 1000)`, floor or ceil.
-pub fn to_assets(e: &Env, shares: i128, supply: i128, total_assets: i128, ceil: bool) -> i128 {
-    let (b, d) = (total_assets + 1, supply + VIRTUAL_SHARES);
-    if ceil {
-        mul_div_ceil_or_err(e, shares, b, d)
-    } else {
-        mul_div_floor_or_err(e, shares, b, d)
-    }
-}
-
 #[cfg(test)]
 mod test {
     use super::*;
@@ -131,20 +107,6 @@ mod test {
     #[should_panic(expected = "Error(Contract, #2)")]
     fn mul_div_ceil_overflow_panics_with_error() {
         mul_div_ceil_or_err(&Env::default(), i128::MAX, 2, 1);
-    }
-
-    #[test]
-    fn share_conversion_has_offset_3() {
-        let e = Env::default();
-        // empty vault: 1000 shares per unit, and back
-        assert_eq!(to_shares(&e, 5, 0, 0, false), 5_000);
-        assert_eq!(to_assets(&e, 5_000, 0, 0, false), 5);
-        // 1_000_000 shares backing 1_000 assets + 10 yield
-        assert_eq!(to_shares(&e, 100, 1_000_000, 1_010, false), 99_010);
-        assert_eq!(to_shares(&e, 100, 1_000_000, 1_010, true), 99_011);
-        assert_eq!(to_assets(&e, 99_011, 1_000_000, 1_010, false), 100);
-        assert_eq!(to_assets(&e, 1, 1_000_000, 1_010, true), 1);
-        assert_eq!(to_assets(&e, 1, 1_000_000, 1_010, false), 0);
     }
 
     #[test]

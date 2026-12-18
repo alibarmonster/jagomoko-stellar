@@ -18,8 +18,8 @@
 use common::{
     auth::authorize_transfer,
     clients::{LstLegClient, Vault4626Client},
-    math::{mul_div_floor_or_err, to_assets, to_shares},
-    roles, ttl,
+    math::mul_div_floor_or_err,
+    roles, shares, ttl,
     types::BPS,
 };
 use soroban_sdk::{
@@ -124,28 +124,7 @@ fn set_mix(e: &Env, bps: u32) {
 }
 
 fn supply(e: &Env) -> i128 {
-    e.storage().instance().get(&DataKey::Supply).unwrap_or(0)
-}
-
-fn set_supply(e: &Env, v: i128) {
-    e.storage().instance().set(&DataKey::Supply, &v);
-}
-
-fn shares_of(e: &Env, who: &Address) -> i128 {
-    let key = DataKey::Shares(who.clone());
-    match e.storage().persistent().get::<_, i128>(&key) {
-        Some(v) => {
-            ttl::bump_persistent(e, &key);
-            v
-        }
-        None => 0,
-    }
-}
-
-fn set_shares(e: &Env, who: &Address, v: i128) {
-    let key = DataKey::Shares(who.clone());
-    e.storage().persistent().set(&key, &v);
-    ttl::bump_persistent(e, &key);
+    shares::supply(e, &DataKey::Supply)
 }
 
 fn require_positive(e: &Env, amount: i128) {
@@ -236,13 +215,15 @@ fn free(e: &Env, assets: i128) {
 
 /// Burns `shares` of `owner`, frees `assets` and pays them to `to`.
 fn exit(e: &Env, owner: &Address, shares: i128, assets: i128, to: &Address) {
-    let bal = shares_of(e, owner);
-    if shares > bal {
-        panic_with_error!(e, Error::InsufficientShares);
-    }
+    let holder = DataKey::Shares(owner.clone());
+    shares::burn(
+        e,
+        &holder,
+        &DataKey::Supply,
+        shares,
+        Error::InsufficientShares,
+    );
     free(e, assets);
-    set_shares(e, owner, bal - shares);
-    set_supply(e, supply(e) - shares);
     if assets > 0 {
         token(e).transfer(&e.current_contract_address(), to, &assets);
     }
@@ -415,10 +396,9 @@ impl PoolVault {
             deploy(&e, assets);
         }
         let added = total(&e) - before;
-        let shares = to_shares(&e, added, supply_before, before, false);
-        set_shares(&e, &from, shares_of(&e, &from) + shares);
-        set_supply(&e, supply_before + shares);
-        shares
+        let minted = shares::for_deposit(&e, added, supply_before, before);
+        shares::mint(&e, &DataKey::Shares(from), &DataKey::Supply, minted);
+        minted
     }
 
     /// Burns `shares` of `owner` and pays their assets (rounded down) to `to`, freeing
@@ -427,7 +407,7 @@ impl PoolVault {
         ttl::bump_instance(&e);
         owner.require_auth();
         require_positive(&e, shares);
-        let assets = to_assets(&e, shares, supply(&e), total(&e), false);
+        let assets = shares::for_redeem(&e, shares, supply(&e), total(&e));
         exit(&e, &owner, shares, assets, &to);
         assets
     }
@@ -437,19 +417,19 @@ impl PoolVault {
         ttl::bump_instance(&e);
         owner.require_auth();
         require_positive(&e, assets);
-        let shares = to_shares(&e, assets, supply(&e), total(&e), true);
-        exit(&e, &owner, shares, assets, &to);
-        shares
+        let burned = shares::for_withdraw(&e, assets, supply(&e), total(&e));
+        exit(&e, &owner, burned, assets, &to);
+        burned
     }
 
     pub fn preview_redeem(e: Env, shares: i128) -> i128 {
         ttl::bump_instance(&e);
-        to_assets(&e, shares, supply(&e), total(&e), false)
+        shares::for_redeem(&e, shares, supply(&e), total(&e))
     }
 
     pub fn preview_withdraw(e: Env, assets: i128) -> i128 {
         ttl::bump_instance(&e);
-        to_shares(&e, assets, supply(&e), total(&e), true)
+        shares::for_withdraw(&e, assets, supply(&e), total(&e))
     }
 
     /// An estimate that stays at or under what `deposit` mints (2 units of rounding margin).
@@ -457,16 +437,16 @@ impl PoolVault {
         ttl::bump_instance(&e);
         let (supply, total) = (supply(&e), total(&e));
         if is_parked(&e) {
-            return to_shares(&e, assets, supply, total, false);
+            return shares::for_deposit(&e, assets, supply, total);
         }
         let l = lst_part(&e, assets);
         let added = assets - l + lst(&e).preview_value_added(&l);
-        to_shares(&e, (added - 2).max(0), supply, total, false)
+        shares::for_deposit(&e, (added - 2).max(0), supply, total)
     }
 
     pub fn balance(e: Env, owner: Address) -> i128 {
         ttl::bump_instance(&e);
-        shares_of(&e, &owner)
+        shares::balance(&e, &DataKey::Shares(owner))
     }
 
     pub fn total_assets(e: Env) -> i128 {
