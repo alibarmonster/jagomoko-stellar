@@ -382,6 +382,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "clip_board"
+version = "0.1.0"
+dependencies = [
+ "character",
+ "common",
+ "community_treasury",
+ "creator_registry",
+ "mock_reflector",
+ "mock_usdc",
+ "soroban-sdk",
+ "split_vault",
+]
+
+[[package]]
 name = "cmov"
 version = "0.5.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
