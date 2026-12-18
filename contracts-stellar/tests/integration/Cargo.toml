@@ -21,3 +21,4 @@ character = { path = "../../contracts/character" }
 split_vault = { path = "../../contracts/split_vault" }
 jury = { path = "../../contracts/jury" }
 quest_escrow = { path = "../../contracts/quest_escrow" }
+prediction_battle = { path = "../../contracts/prediction_battle" }

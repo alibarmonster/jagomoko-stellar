@@ -4,12 +4,13 @@
 //! published by that contract. Auth, participation checks, the jury calls and settlement stay in
 //! the caller.
 //!
-//! Dispute flow in a client: [`begin_dispute`] (stage Proposed -> Disputed), then
-//! `jury.open_case` + `jury.seat`, then [`set_case`]. Jury verdicts and [`finalize_check`] both
-//! end in [`resolve`].
-use crate::{ttl, types::Verdict, CommonError};
+//! Dispute flow in a client: [`open_dispute`], which runs [`begin_dispute`] (stage Proposed ->
+//! Disputed), the participant check, `jury.open_case` + `jury.seat`, then [`set_case`]. Jury
+//! verdicts and [`finalize_check`] both end in [`resolve`].
+use crate::{clients::JuryClient, ttl, types::Verdict, CommonError};
 use soroban_sdk::{
-    contracterror, contractevent, contracttype, panic_with_error, Address, Env, String,
+    contracterror, contractevent, contracttype, panic_with_error, Address, Env, SpecShakingMarker,
+    String, Vec,
 };
 
 /// Codes 3-5, clear of `CommonError` (1-2) and of contract errors (10+).
@@ -174,6 +175,48 @@ pub fn set_case(e: &Env, market_id: u64, disputer: &Address, case_id: u64) {
     .publish(e);
 }
 
+/// The whole dispute of a market, run by the market contract after `disputer.require_auth()`:
+/// [`begin_dispute`] (`WrongStage` / `ChallengeWindowClosed`), then `not_participant` unless
+/// `is_participant(disputer)`, then `jury.open_case(self, market_id, creator_id)`. The jury's
+/// candidates that are not participants are kept in order, at most `jury.jurors_per_case()` of
+/// them, and seated with `jury.seat`; finally [`set_case`] records the case and emits
+/// `OutcomeDisputed`. Returns the case id. Nothing calls back into the market.
+#[allow(clippy::too_many_arguments)]
+pub fn open_dispute<E>(
+    e: &Env,
+    jury: &Address,
+    market_id: u64,
+    creator_id: u64,
+    disputer: &Address,
+    window: u64,
+    not_participant: E,
+    is_participant: impl Fn(&Address) -> bool,
+) -> u64
+where
+    E: Into<soroban_sdk::Error> + SpecShakingMarker,
+{
+    begin_dispute(e, market_id, window);
+    if !is_participant(disputer) {
+        panic_with_error!(e, not_participant);
+    }
+    let jury = JuryClient::new(e, jury);
+    let me = e.current_contract_address();
+    let (case_id, candidates) = jury.open_case(&me, &market_id, &creator_id);
+    let want = jury.jurors_per_case();
+    let mut jurors = Vec::new(e);
+    for c in candidates.iter() {
+        if jurors.len() >= want {
+            break;
+        }
+        if !is_participant(&c) {
+            jurors.push_back(c);
+        }
+    }
+    jury.seat(&me, &case_id, &jurors);
+    set_case(e, market_id, disputer, case_id);
+    case_id
+}
+
 /// Returns the proposed verdict once the challenge window is over. `WrongStage` unless Proposed,
 /// `ChallengeWindowOpen` while `now < proposed_at + window`. Changes nothing: the caller then
 /// calls [`resolve`].
@@ -210,7 +253,9 @@ mod test {
     use soroban_sdk::{
         contract, contractimpl,
         events::Event,
+        symbol_short,
         testutils::{storage::Persistent, Address as _, Events, Ledger},
+        vec,
     };
 
     const W: u64 = 120;
@@ -241,6 +286,71 @@ mod test {
         }
         pub fn resolve(e: Env, market_id: u64, verdict: Verdict) {
             resolve(&e, market_id, verdict)
+        }
+        /// Creator 42; `participants` stand in for the market's own participant check and a
+        /// non-participant disputer fails with `NotAuthorized`.
+        pub fn dispute(
+            e: Env,
+            jury: Address,
+            market_id: u64,
+            disputer: Address,
+            participants: Vec<Address>,
+        ) -> u64 {
+            open_dispute(
+                &e,
+                &jury,
+                market_id,
+                42,
+                &disputer,
+                W,
+                CommonError::NotAuthorized,
+                |a| participants.contains(a),
+            )
+        }
+    }
+
+    /// Jury stand-in: `open_case` returns case 9 with fixed candidates and records its
+    /// arguments; `seat` records the jurors. Both require the client's auth.
+    #[contract]
+    struct MockJury;
+
+    #[contractimpl]
+    impl MockJury {
+        pub fn __constructor(e: Env, candidates: Vec<Address>, per_case: u32) {
+            e.storage()
+                .instance()
+                .set(&symbol_short!("cand"), &candidates);
+            e.storage().instance().set(&symbol_short!("per"), &per_case);
+        }
+        pub fn open_case(
+            e: Env,
+            client: Address,
+            market_id: u64,
+            creator_id: u64,
+        ) -> (u64, Vec<Address>) {
+            client.require_auth();
+            e.storage()
+                .instance()
+                .set(&symbol_short!("opened"), &(client, market_id, creator_id));
+            (
+                9,
+                e.storage().instance().get(&symbol_short!("cand")).unwrap(),
+            )
+        }
+        pub fn jurors_per_case(e: Env) -> u32 {
+            e.storage().instance().get(&symbol_short!("per")).unwrap()
+        }
+        pub fn seat(e: Env, client: Address, case_id: u64, jurors: Vec<Address>) {
+            client.require_auth();
+            e.storage()
+                .instance()
+                .set(&symbol_short!("seated"), &(client, case_id, jurors));
+        }
+        pub fn opened(e: Env) -> Option<(Address, u64, u64)> {
+            e.storage().instance().get(&symbol_short!("opened"))
+        }
+        pub fn seated(e: Env) -> Option<(Address, u64, Vec<Address>)> {
+            e.storage().instance().get(&symbol_short!("seated"))
         }
     }
 
@@ -371,6 +481,69 @@ mod test {
         let r = x.m.get(&7).unwrap();
         assert_eq!(r.case_id, 3);
         assert_eq!(r.stage, Stage::Disputed);
+    }
+
+    #[test]
+    fn open_dispute_seats_non_participants_in_order_up_to_cap() {
+        let x = setup();
+        let e = &x.e;
+        let g = || Address::generate(e);
+        let (disputer, p1, p2) = (g(), g(), g());
+        let (a, b, c, d) = (g(), g(), g(), g());
+        let participants = vec![e, disputer.clone(), p1.clone(), p2.clone()];
+        let candidates = vec![
+            e,
+            p1.clone(),
+            a.clone(),
+            p2.clone(),
+            b.clone(),
+            disputer.clone(),
+            c.clone(),
+            d.clone(),
+        ];
+        let jury_id = e.register(MockJury, (&candidates, &3u32));
+        let jury = MockJuryClient::new(e, &jury_id);
+
+        // nothing proposed yet
+        assert_eq!(
+            x.m.try_dispute(&jury_id, &7, &disputer, &participants)
+                .err(),
+            Some(Ok(err(ResolverError::WrongStage)))
+        );
+        propose_yes(&x, 7);
+        // a non-participant disputer gets the market's error and nothing changes
+        assert_eq!(
+            x.m.try_dispute(&jury_id, &7, &a, &participants).err(),
+            Some(Ok(CommonError::NotAuthorized.into()))
+        );
+        assert_eq!(x.m.stage(&7), Stage::Proposed);
+        assert_eq!(jury.opened(), None);
+
+        // no auth mocked: the market is the direct invoker of open_case and seat
+        assert_eq!(x.m.dispute(&jury_id, &7, &disputer, &participants), 9);
+        assert_eq!(
+            x.e.events().all().filter_by_contract(&x.id),
+            [OutcomeDisputed {
+                market_id: 7,
+                disputer: disputer.clone(),
+                case_id: 9,
+            }
+            .to_xdr(e, &x.id)]
+        );
+        assert_eq!(jury.opened(), Some((x.id.clone(), 7, 42)));
+        // participants skipped, order kept, capped at jurors_per_case (d is left out)
+        assert_eq!(jury.seated(), Some((x.id.clone(), 9, vec![e, a, b, c])));
+        let r = x.m.get(&7).unwrap();
+        assert_eq!((r.stage, r.case_id), (Stage::Disputed, 9));
+
+        // the window still applies
+        propose_yes(&x, 8);
+        x.e.ledger().set_timestamp(1_000 + W);
+        assert_eq!(
+            x.m.try_dispute(&jury_id, &8, &disputer, &participants)
+                .err(),
+            Some(Ok(err(ResolverError::ChallengeWindowClosed)))
+        );
     }
 
     #[test]

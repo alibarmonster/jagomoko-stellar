@@ -4,5 +4,6 @@
 #![cfg(test)]
 extern crate std;
 
+mod battle_dispute;
 mod quest_dispute;
 pub mod setup;

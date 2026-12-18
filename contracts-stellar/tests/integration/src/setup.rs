@@ -1,11 +1,15 @@
-//! Minimal deployment for the cross-contract tests: only what the quest dispute test needs.
-//! Task 10 extends this into a full `deploy_all`.
+//! Minimal deployment for the cross-contract tests: only what the quest and battle dispute
+//! tests need. Task 10 extends this into a full `deploy_all`.
 use character::{Character, CharacterClient};
-use common::{clients::OracleAsset, types::Split};
+use common::{
+    clients::OracleAsset,
+    types::{Role, Split, Verdict},
+};
 use creator_registry::{CreatorRegistry, CreatorRegistryClient};
 use jury::{Jury, JuryClient};
 use mock_reflector::MockReflector;
 use mock_usdc::{MockUsdc, MockUsdcClient};
+use prediction_battle::{PredictionBattle, PredictionBattleClient};
 use quest_escrow::{QuestEscrow, QuestEscrowClient};
 use soroban_sdk::{
     contractclient,
@@ -20,6 +24,8 @@ pub const VOTE_WINDOW: u64 = 300;
 pub const JUROR_MIN_LEVEL: u64 = 2;
 pub const JURORS_PER_CASE: u32 = 3;
 pub const JUROR_FEE: i128 = 0;
+/// One mUSDC (6 decimals).
+pub const USDC: i128 = 1_000_000;
 
 /// `grant_role(admin, role, who)`, shared by character, split_vault and jury.
 #[contractclient(name = "RolesClient")]
@@ -36,6 +42,7 @@ pub struct Deployed {
     pub vault: SplitVaultClient<'static>,
     pub jury: JuryClient<'static>,
     pub quest: QuestEscrowClient<'static>,
+    pub battle: PredictionBattleClient<'static>,
 }
 
 /// A call `contract.fn_name(args)` that an address authorizes, with the calls below it.
@@ -61,8 +68,9 @@ pub fn allow(e: &Env, who: &Address, invoke: &MockAuthInvoke) {
     }]);
 }
 
-/// Registers the contracts and wires the roles: the quest holds XP_GRANTER on character and
-/// CLIENT on jury; the vault and jury hold XP_GRANTER; the jury holds CSPEND on the vault.
+/// Registers the contracts and wires the roles: the quest and the battle hold XP_GRANTER on
+/// character and CLIENT on jury; the vault and jury hold XP_GRANTER; the jury holds CSPEND on
+/// the vault.
 pub fn deploy(e: &Env) -> Deployed {
     let admin = Address::generate(e);
     let usdc_id = e.register(MockUsdc, (&admin,));
@@ -107,6 +115,17 @@ pub fn deploy(e: &Env) -> Deployed {
             &CHALLENGE_WINDOW,
         ),
     );
+    let battle_id = e.register(
+        PredictionBattle,
+        (
+            &usdc_id,
+            &reg_id,
+            &chr_id,
+            &vault_id,
+            &jury_id,
+            &CHALLENGE_WINDOW,
+        ),
+    );
 
     let grant = |contract: &Address, role: &str, who: &Address| {
         let role = Symbol::new(e, role);
@@ -122,11 +141,12 @@ pub fn deploy(e: &Env) -> Deployed {
         );
         RolesClient::new(e, contract).grant_role(&admin, &role, who);
     };
-    for who in [&vault_id, &jury_id, &quest_id] {
+    for who in [&vault_id, &jury_id, &quest_id, &battle_id] {
         grant(&chr_id, "XP_GRANTER", who);
     }
     grant(&vault_id, "CSPEND", &jury_id);
     grant(&jury_id, "CLIENT", &quest_id);
+    grant(&jury_id, "CLIENT", &battle_id);
 
     Deployed {
         e: e.clone(),
@@ -136,6 +156,7 @@ pub fn deploy(e: &Env) -> Deployed {
         vault: SplitVaultClient::new(e, &vault_id),
         jury: JuryClient::new(e, &jury_id),
         quest: QuestEscrowClient::new(e, &quest_id),
+        battle: PredictionBattleClient::new(e, &battle_id),
         admin,
     }
 }
@@ -200,4 +221,45 @@ impl Deployed {
         );
         self.vault.deposit(from, &creator_id, &amount, &memo);
     }
+}
+
+/// Mints a Judge character for `who`, tips the creator 10 USDC (100 Tip XP -> level 2) and
+/// enlists in the jury pool.
+pub fn become_judge(d: &Deployed, who: &Address, creator_id: u64) {
+    let e = &d.e;
+    let name = String::from_str(e, "judge");
+    allow(
+        e,
+        who,
+        &call(
+            &d.character.address,
+            "mint",
+            (who, Role::Judge, &name).into_val(e),
+            &[],
+        ),
+    );
+    d.character.mint(who, &Role::Judge, &name);
+    d.mint_usdc(who, 10 * USDC);
+    d.tip(who, creator_id, 10 * USDC);
+    allow(
+        e,
+        who,
+        &call(&d.jury.address, "enlist", (who,).into_val(e), &[]),
+    );
+    d.jury.enlist(who);
+}
+
+pub fn vote(d: &Deployed, juror: &Address, case_id: u64, verdict: Verdict) {
+    let e = &d.e;
+    allow(
+        e,
+        juror,
+        &call(
+            &d.jury.address,
+            "vote",
+            (juror, case_id, verdict).into_val(e),
+            &[],
+        ),
+    );
+    d.jury.vote(juror, &case_id, &verdict);
 }

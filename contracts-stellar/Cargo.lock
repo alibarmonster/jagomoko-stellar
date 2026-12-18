@@ -1102,6 +1102,7 @@ dependencies = [
  "jury",
  "mock_reflector",
  "mock_usdc",
+ "prediction_battle",
  "quest_escrow",
  "soroban-sdk",
  "split_vault",
@@ -1526,6 +1527,21 @@ dependencies = [
  "common",
  "mock_usdc",
  "soroban-sdk",
+]
+
+[[package]]
+name = "prediction_battle"
+version = "0.1.0"
+dependencies = [
+ "character",
+ "common",
+ "creator_registry",
+ "jury",
+ "mock_reflector",
+ "mock_usdc",
+ "proptest",
+ "soroban-sdk",
+ "split_vault",
 ]
 
 [[package]]

@@ -1,7 +1,9 @@
-use crate::setup::{allow, call, deploy, Deployed, CHALLENGE_WINDOW, VOTE_WINDOW};
+use crate::setup::{
+    allow, become_judge, call, deploy, vote, Deployed, CHALLENGE_WINDOW, VOTE_WINDOW,
+};
 use common::{
     resolver::{MarketResolved, OutcomeDisputed},
-    types::{Buckets, Role, Verdict},
+    types::{Buckets, Verdict},
 };
 use jury::CaseOpened;
 use quest_escrow::{QuestClaimed, QuestSettled};
@@ -15,32 +17,6 @@ use split_vault::{Deposited, TreasuryFunded};
 
 const T0: u64 = 1_000_000;
 const USDC: i128 = 1_000_000;
-
-/// Mints a Judge character for `who`, tips the creator 10 USDC (100 Tip XP -> level 2) and
-/// enlists in the jury pool.
-fn become_judge(d: &Deployed, who: &Address, creator_id: u64) {
-    let e = &d.e;
-    let name = String::from_str(e, "judge");
-    allow(
-        e,
-        who,
-        &call(
-            &d.character.address,
-            "mint",
-            (who, Role::Judge, &name).into_val(e),
-            &[],
-        ),
-    );
-    d.character.mint(who, &Role::Judge, &name);
-    d.mint_usdc(who, 10 * USDC);
-    d.tip(who, creator_id, 10 * USDC);
-    allow(
-        e,
-        who,
-        &call(&d.jury.address, "enlist", (who,).into_val(e), &[]),
-    );
-    d.jury.enlist(who);
-}
 
 fn back(d: &Deployed, backer: &Address, quest_id: u64, amount: i128) {
     let e = &d.e;
@@ -61,21 +37,6 @@ fn back(d: &Deployed, backer: &Address, quest_id: u64, amount: i128) {
         ),
     );
     d.quest.back(backer, &quest_id, &amount);
-}
-
-fn vote(d: &Deployed, juror: &Address, case_id: u64, verdict: Verdict) {
-    let e = &d.e;
-    allow(
-        e,
-        juror,
-        &call(
-            &d.jury.address,
-            "vote",
-            (juror, case_id, verdict).into_val(e),
-            &[],
-        ),
-    );
-    d.jury.vote(juror, &case_id, &verdict);
 }
 
 fn claim(d: &Deployed, backer: &Address, quest_id: u64) -> i128 {

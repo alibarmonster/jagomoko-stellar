@@ -6,8 +6,8 @@
 
 use common::{
     auth::authorize_transfer,
-    clients::{CharacterClient, ClientCallback, JuryClient, RegistryClient, VaultClient},
-    math::mul_div_floor_or_err,
+    clients::{CharacterClient, ClientCallback, RegistryClient, VaultClient},
+    math::{mul_div_floor_or_err, usd_to_xp},
     resolver::{self, Resolution, ResolverError, Stage},
     ttl,
     types::{Verdict, XpKind, BPS},
@@ -15,7 +15,7 @@ use common::{
 };
 use soroban_sdk::{
     contract, contracterror, contractevent, contractimpl, contracttype, panic_with_error,
-    token::TokenClient, Address, Env, IntoVal, String, TryFromVal, Val, Vec,
+    token::TokenClient, Address, Env, IntoVal, String, TryFromVal, Val,
 };
 
 #[cfg(test)]
@@ -26,8 +26,6 @@ mod test;
 pub const FAIL_TREASURY_BPS: u32 = 1_000;
 /// XP per whole USDC backed.
 pub const XP_PER_USD: i128 = 10;
-/// One USDC (6 decimals).
-const UNIT: i128 = 1_000_000;
 pub const COMPLETE_BONUS_XP: u64 = 25;
 /// After `goal_deadline + STALE_GRACE` anyone may propose failure, so funds never get stuck.
 pub const STALE_GRACE: u64 = 3_600;
@@ -323,9 +321,7 @@ impl QuestEscrow {
         q.pool = checked(&e, q.pool.checked_add(amount));
         write(&e, &DataKey::Quest(quest_id), &q);
 
-        let xp = mul_div_floor_or_err(&e, amount, XP_PER_USD, UNIT);
-        let xp = u64::try_from(xp).unwrap_or_else(|_| panic_with_error!(&e, CommonError::Overflow));
-        grant_back_xp(&e, &backer, xp);
+        grant_back_xp(&e, &backer, usd_to_xp(&e, amount, XP_PER_USD));
         QuestBacked {
             quest_id,
             backer,
@@ -360,31 +356,23 @@ impl QuestEscrow {
         resolver::propose(&e, quest_id, &caller, verdict, &proof_uri, window(&e));
     }
 
-    /// A backer disputes the proposal within the challenge window. Opens a jury case, seats up
-    /// to `jurors_per_case` candidates that did not back this quest, and records the case.
+    /// A backer disputes the proposal within the challenge window (`resolver::open_dispute`):
+    /// opens a jury case, seats up to `jurors_per_case` candidates that did not back this quest,
+    /// and records the case. `UnknownQuest` for an id that was never created.
     pub fn dispute(e: Env, disputer: Address, quest_id: u64) {
         ttl::bump_instance(&e);
         disputer.require_auth();
-        resolver::begin_dispute(&e, quest_id, window(&e));
-        if backed(&e, quest_id, &disputer) == 0 {
-            panic_with_error!(&e, Error::NotParticipant);
-        }
         let q = load_quest(&e, quest_id);
-        let jury = JuryClient::new(&e, &inst(&e, &DataKey::Jury));
-        let me = e.current_contract_address();
-        let (case_id, candidates) = jury.open_case(&me, &quest_id, &q.creator_id);
-        let want = jury.jurors_per_case();
-        let mut jurors = Vec::new(&e);
-        for c in candidates.iter() {
-            if jurors.len() >= want {
-                break;
-            }
-            if backed(&e, quest_id, &c) == 0 {
-                jurors.push_back(c);
-            }
-        }
-        jury.seat(&me, &case_id, &jurors);
-        resolver::set_case(&e, quest_id, &disputer, case_id);
+        resolver::open_dispute(
+            &e,
+            &inst(&e, &DataKey::Jury),
+            quest_id,
+            q.creator_id,
+            &disputer,
+            window(&e),
+            Error::NotParticipant,
+            |a| backed(&e, quest_id, a) > 0,
+        );
     }
 
     /// Anyone, once the challenge window has passed without a dispute: settles the proposal.

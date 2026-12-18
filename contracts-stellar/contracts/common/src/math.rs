@@ -45,6 +45,17 @@ pub fn mul_div_floor_or_err(e: &Env, a: i128, b: i128, d: i128) -> i128 {
     }
 }
 
+/// One USD in 6-decimal token units (mUSDC).
+pub const USD_UNIT: i128 = 1_000_000;
+
+/// XP earned for a USD-denominated amount (6 decimals): `floor(usd_amount * xp_per_usd / 1e6)`.
+/// Panics with `CommonError::Overflow` when the product overflows or the result is not a u64
+/// (e.g. a negative amount).
+pub fn usd_to_xp(e: &Env, usd_amount: i128, xp_per_usd: i128) -> u64 {
+    let xp = mul_div_floor_or_err(e, usd_amount, xp_per_usd, USD_UNIT);
+    u64::try_from(xp).unwrap_or_else(|_| panic_with_error!(e, CommonError::Overflow))
+}
+
 /// `ceil(a * b / d)` or `None` when `d <= 0` or `a * b` overflows i128.
 pub fn checked_mul_div_ceil(a: i128, b: i128, d: i128) -> Option<i128> {
     if d <= 0 {
@@ -107,6 +118,28 @@ mod test {
     #[should_panic(expected = "Error(Contract, #2)")]
     fn mul_div_ceil_overflow_panics_with_error() {
         mul_div_ceil_or_err(&Env::default(), i128::MAX, 2, 1);
+    }
+
+    #[test]
+    fn usd_to_xp_floors_per_whole_usd() {
+        let e = Env::default();
+        assert_eq!(usd_to_xp(&e, 0, 10), 0);
+        assert_eq!(usd_to_xp(&e, 99_999, 10), 0);
+        assert_eq!(usd_to_xp(&e, 100_000, 10), 1);
+        assert_eq!(usd_to_xp(&e, 12_345_678, 10), 123);
+        assert_eq!(usd_to_xp(&e, 30 * USD_UNIT, 10), 300);
+    }
+
+    #[test]
+    #[should_panic(expected = "Error(Contract, #2)")]
+    fn usd_to_xp_negative_is_overflow() {
+        usd_to_xp(&Env::default(), -USD_UNIT, 10);
+    }
+
+    #[test]
+    #[should_panic(expected = "Error(Contract, #2)")]
+    fn usd_to_xp_beyond_u64_is_overflow() {
+        usd_to_xp(&Env::default(), i128::MAX / 10, 10);
     }
 
     #[test]
