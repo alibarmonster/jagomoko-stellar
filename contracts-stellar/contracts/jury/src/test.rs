@@ -843,19 +843,27 @@ fn open_case_scans_at_most_64() {
 
 #[test]
 fn open_case_start_is_deterministic() {
-    // The same (case_id, market_id, client) over the same pool picks the same candidates, in two
-    // fresh envs. Candidates are compared by their position in the pool.
+    // The start is sha256(case_id ‖ market_id ‖ client xdr) % pool_len, computed here
+    // independently. Candidates are the 9 slots from there (wrapping), compared by pool position,
+    // and are identical in two fresh envs. The old PRNG start could not satisfy this.
+    use soroban_sdk::xdr::ToXdr;
     let run = || {
         let x = setup();
         let judges: std::vec::Vec<Address> = (0..12).map(|_| judge(&x)).collect();
+        let mut seed = Bytes::from_array(&x.e, &1u64.to_be_bytes());
+        seed.extend_from_array(&MARKET.to_be_bytes());
+        seed.append(&x.fake.address.clone().to_xdr(&x.e));
+        let h = x.e.crypto().sha256(&seed).to_array();
+        let start = (u64::from_be_bytes(h[..8].try_into().unwrap()) % 12) as usize;
         let (case_id, cands) = open(&x);
         assert_eq!(case_id, 1);
-        cands
+        let got: std::vec::Vec<usize> = cands
             .iter()
             .map(|c| judges.iter().position(|j| *j == c).unwrap())
-            .collect::<std::vec::Vec<_>>()
+            .collect();
+        let want: std::vec::Vec<usize> = (0..9).map(|k| (start + k) % 12).collect();
+        assert_eq!(got, want);
+        got
     };
-    let first = run();
-    assert_eq!(first.len(), 9);
-    assert_eq!(first, run());
+    assert_eq!(run(), run());
 }

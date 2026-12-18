@@ -23,7 +23,8 @@ scripts/extend-ttl.sh testnet # re-extend every instance and wasm (run at least 
 - `deploy.sh` mirrors `tests/integration/src/setup.rs` (`deploy_all` with `Config::demo()`, including the admin as `XP_GRANTER`). It creates the `jago-deployer` identity in the Stellar CLI keystore (outside the repo, friendbot funded) if it does not exist. Each run deploys a fresh set and overwrites `deployments/testnet.json`.
 - After wiring it asserts: mock yield vault, LST leg and faucet are mUSDC minters, `split_vault.strategy()` is the pool vault, and the jury has `CLIENT` for quest_escrow and prediction_battle.
 - Entry TTL is extended to 3_110_399 ledgers (the network max entry TTL is 3_110_400; `extend_to` must be below it), about 180 days.
-- `seed.sh` creates throwaway friendbot-funded identities (`seed-*`): creators `neonblade` and `pixelpriya`, four viewers (all four roles) who claim the faucet and tip (USDC, plus one XLM tip), an open quest with backers, an open battle with players, a clip bounty,, 12 Judge characters at level 5 (admin-granted 1600 XP) enlisted in the jury, and one quest dispute against that pool (seeded on a fresh deployment only).
+- `seed.sh` creates throwaway friendbot-funded identities (`seed-*`): creators `neonblade` and `pixelpriya`, four viewers (all four roles) who claim the faucet and tip (USDC, plus one XLM tip), an open quest with backers, an open battle with players, a clip bounty, 12 Judge characters at level 5 (admin-granted 1600 XP) enlisted in the jury, and one quest dispute against that pool.
+- **Seeding runs once per deployment.** Only identity creation, creator registration (an existing handle is skipped) and character minting (skipped if the account has one) are safe to repeat. Faucet claims (1 h cooldown), tips, quest/battle/bounty creation, judge enlisting and the dispute are not. If the script fails after those steps, run a fresh `scripts/deploy.sh testnet` and seed again. Quest and battle ids are read from the invoke results, not hardcoded.
 - Network: passphrase `Test SDF Network ; September 2015`, RPC `https://soroban-testnet.stellar.org`.
 
 `deployments/testnet.json` holds `startLedger` (latest ledger right before the first deploy), the contract IDs, `reflectorAsset`, `reflectorDecimals`, `reflectorMock` and the uploaded `wasmHashes`.
@@ -55,3 +56,19 @@ The deploy uses the **real** Reflector testnet oracle (external CEX and DEX feed
 ## Jury selection is deterministic
 
 `jury.open_case` starts its pool scan at `sha256(case_id || market_id || client xdr)` modulo the pool size, not at a PRNG value. Simulation and execution therefore touch the same entries (a PRNG start made `dispute` trap on testnet with `Error(Storage, ExceededLimit)` on `PoolAt(i)`). The price is that selection is predictable; production needs a VRF or commit-reveal. If the pool changes between simulate and submit, retry.
+
+## Dispute resource usage
+
+`quest_escrow.dispute` (opens a jury case and seats 3 jurors) on testnet, quest with 2 backers, pool of 12 Judges, tx [4242fad2...](https://stellar.expert/explorer/testnet/tx/4242fad2925e98a602333fd45c2bf595478d20093afe6f905c2d2cc63f3b4253):
+
+| | instructions | memory | read entries | write entries |
+| --- | --- | --- | --- | --- |
+| Real transaction (core_metrics) | 17,137,696 | 6,863,331 B (6.9 MB) | 45 | 6 |
+| Simulation, pool of 12 | 18,858,702 | n/a | 38 ro + 7 rw footprint | |
+| Simulation, pool of 6 | 13,789,468 | n/a | 29 ro + 7 rw footprint | |
+
+The raw metrics are in `deployments/dispute-metrics.txt` (`seed.sh` rewrites it on each successful dispute).
+
+Estimate for a 64-entry pool against the testnet limits (400M instructions, 40 MB, 400 read entries):
+- **Typical** (all entries eligible): `open_case` stops after 9 candidates, so it costs about the pool-12 figure: roughly 17 to 30M instructions, 45 to 60 entries, 7 to 16 MB. Fits.
+- **Worst case** (almost all 64 entries ineligible, so all 64 are scanned): about 95M instructions and about 200 read entries (both fit), but about 42 MB of memory, which is **borderline over the 40 MB limit**. These are extrapolated from the native test measurement (about 25M instructions, 10 MB, 202 entries) scaled by the observed testnet/native ratios (3.8x cpu, 4.2x memory), not measured on chain. Consider lowering `MAX_SCAN` if pools grow large.

@@ -3,7 +3,15 @@
 # with characters, tips (USDC + XLM), an open quest, an open battle, a clip bounty, 12 level-5
 # Judges in the jury pool, and one quest dispute (resource usage is printed).
 # Throwaway identities live in the Stellar CLI keystore and are friendbot-funded.
-# Usage: scripts/seed.sh testnet        (set FORCE=1 to seed an already-seeded deployment)
+# Usage: scripts/seed.sh testnet
+#
+# Re-running: seeding is meant to run ONCE per deployment. Only these steps are safe to repeat:
+# identity creation, creator registration (a handle that already exists is skipped) and character
+# minting (skipped when the account already has one). Everything after that (faucet claims, tips,
+# quest, battle, bounty, judge XP/enlist, dispute probes) is NOT safe to repeat: the faucet has a
+# 1 hour cooldown, judges would be enlisted twice, and quests/battles/bounties would be duplicated.
+# If the script fails after the creator/character steps, run a fresh scripts/deploy.sh testnet and
+# seed again from scratch. Ids of created quests and battles are read from the invoke results.
 set -euo pipefail
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 [ -f "$DEPLOY_FILE" ] || { echo "run deploy.sh first" >&2; exit 1; }
@@ -17,17 +25,16 @@ SIM_DIR="${SIM_DIR:-$(mktemp -d)}"
 USD=1000000
 STROOPS=10000000
 
-if [ "$(view "$REG" creator_count | tr -d '"')" != "0" ] && [ -z "${FORCE:-}" ]; then
-  echo "already seeded (creator_count != 0); set FORCE=1 to seed anyway" >&2; exit 1
-fi
-
 now() { date +%s; }
 log() { echo "== $*"; }
 s() { printf '"%s"' "$1"; }   # JSON string for String args
 mk() { for k in "$@"; do ensure_key "$k"; done; }
 
 # role numbers: Knight 0, Seer 1, Judge 2, Bard 3. XpKind: Tip = 4.
-mint_char() { inv "$1" "$CHR" mint --player "$(addr "$1")" --role "$2" --name "$(s "$3")" >/dev/null; }
+mint_char() {
+  [ "$(view "$CHR" has_character --player "$(addr "$1")")" = true ] && return 0
+  inv "$1" "$CHR" mint --player "$(addr "$1")" --role "$2" --name "$(s "$3")" >/dev/null
+}
 claim()     { inv "$1" "$FAUCET" claim --to "$(addr "$1")" >/dev/null; }
 tip_usdc()  { inv "$1" "$VAULT" deposit --from "$(addr "$1")" --creator_id "$2" --amount "$3" --memo "$(s "$4")" >/dev/null; }
 
@@ -40,6 +47,7 @@ mk "${CREATORS[@]/#/seed-}" "${VIEWERS[@]/#/seed-}" "${JUDGES[@]/#/seed-}"
 log "creators (split 90/5/5)"
 SPLIT='{"creator_bps":9000,"treasury_bps":500,"community_bps":500}'
 for h in "${CREATORS[@]}"; do
+  [ "$(view "$REG" id_of_handle --handle "$(s "$h")" 2>/dev/null | tr -d '"')" -gt 0 ] 2>/dev/null && { echo "creator $h exists, skipping"; continue; }
   inv "seed-$h" "$REG" register --owner "$(addr "seed-$h")" --handle "$(s "$h")" --split "$SPLIT" >/dev/null
 done
 NEON=$(view "$REG" id_of_handle --handle '"neonblade"' | tr -d '"')
@@ -64,25 +72,28 @@ inv seed-viewer-bard "$VAULT" tip_xlm --from "$(addr seed-viewer-bard)" --creato
 log "creators claim faucet USDC (bounty reward)"
 claim seed-neonblade; claim seed-pixelpriya
 
-log "quest 1 (open, with backers)"
+log "open quest with backers"
 T=$(now)
-inv seed-neonblade "$QUEST" create_quest --caller "$(addr seed-neonblade)" --creator_id "$NEON" \
-  --title '"Hit Diamond rank this week"' --goal_deadline $((T+7*86400)) >/dev/null
-inv seed-viewer-knight "$QUEST" back --backer "$(addr seed-viewer-knight)" --quest_id 1 --amount $((20*USD)) >/dev/null
-inv seed-viewer-seer   "$QUEST" back --backer "$(addr seed-viewer-seer)"   --quest_id 1 --amount $((15*USD)) >/dev/null
+OPEN_QUEST=$(inv seed-neonblade "$QUEST" create_quest --caller "$(addr seed-neonblade)" --creator_id "$NEON" \
+  --title '"Hit Diamond rank this week"' --goal_deadline $((T+7*86400)) | tr -d '"')
+echo "quest $OPEN_QUEST"
+inv seed-viewer-knight "$QUEST" back --backer "$(addr seed-viewer-knight)" --quest_id "$OPEN_QUEST" --amount $((20*USD)) >/dev/null
+inv seed-viewer-seer   "$QUEST" back --backer "$(addr seed-viewer-seer)"   --quest_id "$OPEN_QUEST" --amount $((15*USD)) >/dev/null
 
-log "battle 1 (open, with players)"
+log "open battle with players"
 T=$(now)
-inv seed-pixelpriya "$BATTLE" create_battle --caller "$(addr seed-pixelpriya)" --creator_id "$PIXEL" \
+OPEN_BATTLE=$(inv seed-pixelpriya "$BATTLE" create_battle --caller "$(addr seed-pixelpriya)" --creator_id "$PIXEL" \
   --question '"Does the speedrun finish under 30 minutes?"' --side_a '"Yes"' --side_b '"No"' \
-  --close_time $((T+7*86400)) --points_mode false >/dev/null
-inv seed-viewer-knight "$BATTLE" join --player "$(addr seed-viewer-knight)" --battle_id 1 --side 0 --amount $((10*USD)) >/dev/null
-inv seed-viewer-bard   "$BATTLE" join --player "$(addr seed-viewer-bard)"   --battle_id 1 --side 1 --amount $((10*USD)) >/dev/null
+  --close_time $((T+7*86400)) --points_mode false | tr -d '"')
+echo "battle $OPEN_BATTLE"
+inv seed-viewer-knight "$BATTLE" join --player "$(addr seed-viewer-knight)" --battle_id "$OPEN_BATTLE" --side 0 --amount $((10*USD)) >/dev/null
+inv seed-viewer-bard   "$BATTLE" join --player "$(addr seed-viewer-bard)"   --battle_id "$OPEN_BATTLE" --side 1 --amount $((10*USD)) >/dev/null
 
 log "clip bounty"
 T=$(now)
 inv seed-neonblade "$CLIPS" create_bounty --caller "$(addr seed-neonblade)" --creator_id "$NEON" \
-  --title '"Best clutch of the week"' --reward $((50*USD)) --submit_end $((T+3*86400)) --vote_end $((T+6*86400)) >/dev/null
+  --title '"Best clutch of the week"' --reward $((50*USD)) --submit_end $((T+3*86400)) --vote_end $((T+6*86400)) \
+  | sed 's/^/bounty /' 
 
 log "12 Judges: character, admin XP (1600 = level 5), enlist"
 enlist_judge() {
@@ -155,5 +166,6 @@ curl -s "$RPC_URL" -H 'content-type: application/json' \
 jq -r '.result.resultMetaXdr' "$SIM_DIR/dispute-tx.json" \
   | "$STELLAR" xdr decode --type TransactionMeta --input single-base64 --output json \
   | jq -c '[.. | objects | select(.topics? and (.topics[0].symbol? == "core_metrics")) | {(.topics[1].symbol): .data}] | add' \
-  || true
+  | tee "$ROOT/deployments/dispute-metrics.txt"
+echo "dispute metrics written to deployments/dispute-metrics.txt (tx $DISPUTE_TX)"
 echo "done"
