@@ -5,5 +5,6 @@
 extern crate std;
 
 mod battle_dispute;
+mod e2e;
 mod quest_dispute;
 pub mod setup;

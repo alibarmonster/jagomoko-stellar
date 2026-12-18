@@ -1125,11 +1125,17 @@ name = "integration"
 version = "0.1.0"
 dependencies = [
  "character",
+ "clip_board",
  "common",
+ "community_treasury",
  "creator_registry",
  "jury",
+ "mock_lst_leg",
  "mock_reflector",
  "mock_usdc",
+ "mock_yield_vault",
+ "pool_vault",
+ "practice_faucet",
  "prediction_battle",
  "quest_escrow",
  "soroban-sdk",

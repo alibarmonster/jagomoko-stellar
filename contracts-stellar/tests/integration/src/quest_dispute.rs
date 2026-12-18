@@ -1,5 +1,5 @@
 use crate::setup::{
-    allow, become_judge, call, deploy, vote, Deployed, CHALLENGE_WINDOW, VOTE_WINDOW,
+    allow, become_judge, call, deploy_all, vote, Config, Deployed, CHALLENGE_WINDOW, VOTE_WINDOW,
 };
 use common::{
     resolver::{MarketResolved, OutcomeDisputed},
@@ -73,7 +73,7 @@ struct Disputed {
 /// off the jury. The operator claims success and the first backer disputes.
 fn disputed_quest(e: &Env) -> Disputed {
     e.ledger().set_timestamp(T0);
-    let d = deploy(e);
+    let d = deploy_all(e, &Config::quick_jury());
     let owner = Address::generate(e);
     let creator_id = d.register_creator(&owner, "alice");
 

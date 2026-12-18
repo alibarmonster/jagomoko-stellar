@@ -22,3 +22,9 @@ split_vault = { path = "../../contracts/split_vault" }
 jury = { path = "../../contracts/jury" }
 quest_escrow = { path = "../../contracts/quest_escrow" }
 prediction_battle = { path = "../../contracts/prediction_battle" }
+practice_faucet = { path = "../../contracts/practice_faucet" }
+community_treasury = { path = "../../contracts/community_treasury" }
+clip_board = { path = "../../contracts/clip_board" }
+mock_yield_vault = { path = "../../contracts/mock_yield_vault" }
+mock_lst_leg = { path = "../../contracts/mock_lst_leg" }
+pool_vault = { path = "../../contracts/pool_vault" }
