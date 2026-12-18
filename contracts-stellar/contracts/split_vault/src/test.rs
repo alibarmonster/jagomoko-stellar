@@ -111,6 +111,12 @@ fn b(creator: i128, treasury: i128, community: i128) -> Buckets {
 }
 
 #[test]
+fn usdc_view_returns_the_token() {
+    let x = setup();
+    assert_eq!(x.v.usdc(), x.usdc.address);
+}
+
+#[test]
 fn constants() {
     let x = setup();
     assert_eq!(x.v.min_usd(), 1_000_000);

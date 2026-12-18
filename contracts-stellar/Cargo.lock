@@ -395,6 +395,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "community_treasury"
+version = "0.1.0"
+dependencies = [
+ "character",
+ "common",
+ "creator_registry",
+ "mock_reflector",
+ "mock_usdc",
+ "mock_yield_vault",
+ "soroban-sdk",
+ "split_vault",
+]
+
+[[package]]
 name = "const-oid"
 version = "0.9.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"

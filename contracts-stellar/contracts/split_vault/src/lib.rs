@@ -490,6 +490,12 @@ impl SplitVault {
         strategy::strategy(&e)
     }
 
+    /// The USDC token this vault splits and invests.
+    pub fn usdc(e: Env) -> Address {
+        ttl::bump_instance(&e);
+        storage::get_addr(&e, DataKey::Usdc)
+    }
+
     pub fn buckets(e: Env, creator_id: u64, asset: Address) -> Buckets {
         ttl::bump_instance(&e);
         storage::buckets(&e, creator_id, &asset)

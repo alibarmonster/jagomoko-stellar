@@ -1,4 +1,4 @@
-use soroban_sdk::{contracttype, Address, Vec};
+use soroban_sdk::{contracttype, Address, String, Vec};
 
 /// Basis-point denominator (100%).
 pub const BPS: u32 = 10_000;
@@ -66,4 +66,42 @@ pub struct Case {
     pub yes_votes: u32,
     pub no_votes: u32,
     pub jurors: Vec<Address>,
+}
+
+#[contracttype]
+#[derive(Copy, Clone, Debug, Eq, PartialEq)]
+#[repr(u32)]
+pub enum ProposalStatus {
+    Active = 0,
+    Executed = 1,
+    Defeated = 2,
+    Vetoed = 3,
+}
+
+#[contracttype]
+#[derive(Copy, Clone, Debug, Eq, PartialEq)]
+#[repr(u32)]
+pub enum ProposalKind {
+    /// Pay `amount` of `asset` to `recipient`.
+    Spend = 0,
+    /// Invest `amount` bps of the USDC treasury (0 = pull everything back out).
+    Allocate = 1,
+}
+
+/// A `community_treasury` proposal. `recipient` is `None` for `Allocate`, whose `amount` is the
+/// target share in bps and whose `asset` is the vault's USDC.
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Proposal {
+    pub creator_id: u64,
+    pub proposer: Address,
+    pub asset: Address,
+    pub recipient: Option<Address>,
+    pub amount: i128,
+    pub description: String,
+    pub ends_at: u64,
+    pub for_weight: u64,
+    pub against_weight: u64,
+    pub status: ProposalStatus,
+    pub kind: ProposalKind,
 }

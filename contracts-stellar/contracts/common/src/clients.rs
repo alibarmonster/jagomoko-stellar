@@ -102,6 +102,7 @@ pub trait Vault {
     fn treasury_total(env: Env, creator_id: u64, asset: Address) -> i128;
     fn treasury_target_bps(env: Env, creator_id: u64) -> u32;
     fn strategy(env: Env) -> Option<Address>;
+    fn usdc(env: Env) -> Address;
 }
 
 /// The mint entrypoint of `mock_usdc` (the strategies mint their simulated yield).
@@ -164,4 +165,10 @@ pub trait Jury {
 pub trait ClientCallback {
     fn is_participant(env: Env, market_id: u64, account: Address) -> bool;
     fn on_jury_verdict(env: Env, market_id: u64, verdict: crate::types::Verdict);
+}
+
+/// View client of `community_treasury`.
+#[contractclient(name = "TreasuryClient")]
+pub trait Treasury {
+    fn get_proposal(env: Env, id: u64) -> crate::types::Proposal;
 }
