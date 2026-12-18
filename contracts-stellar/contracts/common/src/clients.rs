@@ -23,3 +23,13 @@ pub trait Reflector {
     fn lastprice(env: Env, asset: OracleAsset) -> Option<PriceData>;
     fn decimals(env: Env) -> u32;
 }
+
+/// View-only client of `creator_registry`.
+#[contractclient(name = "RegistryClient")]
+pub trait Registry {
+    fn owner_of(env: Env, creator_id: u64) -> Address;
+    fn split_of(env: Env, creator_id: u64) -> crate::types::Split;
+    fn handle_of(env: Env, creator_id: u64) -> soroban_sdk::String;
+    fn is_operator(env: Env, creator_id: u64, account: Address) -> bool;
+    fn id_of_owner(env: Env, owner: Address) -> u64;
+}
