@@ -33,3 +33,28 @@ pub trait Registry {
     fn is_operator(env: Env, creator_id: u64, account: Address) -> bool;
     fn id_of_owner(env: Env, owner: Address) -> u64;
 }
+
+/// Client of `character` (soulbound viewer character with XP).
+#[contractclient(name = "CharacterClient")]
+pub trait Character {
+    /// Requires `caller` to hold `XP_GRANTER`. Returns the XP actually granted (0 = no-op).
+    fn grant_xp(
+        env: Env,
+        caller: Address,
+        player: Address,
+        amount: u64,
+        kind: crate::types::XpKind,
+    ) -> u64;
+    fn slash_xp(
+        env: Env,
+        caller: Address,
+        player: Address,
+        amount: u64,
+        kind: crate::types::XpKind,
+    );
+    fn has_character(env: Env, player: Address) -> bool;
+    fn role_of(env: Env, player: Address) -> crate::types::Role;
+    fn level_of(env: Env, player: Address) -> u64;
+    fn voting_weight(env: Env, player: Address) -> u64;
+    fn xp_of(env: Env, player: Address) -> u64;
+}
