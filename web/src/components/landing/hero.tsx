@@ -52,7 +52,7 @@ export function Hero() {
                 </Button>
               }
             />
-            <p className="mt-3 font-mono text-2xs text-subtle">Sign in with email &middot; No app, no wallet</p>
+            <p className="mt-3 font-mono text-2xs text-subtle">Sign in with a passkey &middot; No app, no wallet</p>
             <p className="mt-6 text-sm text-muted">
               Streaming?{" "}
               <Link href={routes.studio} className="rounded-xs font-medium text-ink underline decoration-line-strong underline-offset-4 transition hover:decoration-ink">

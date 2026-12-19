@@ -175,7 +175,7 @@ export function StudioOverlay({ quest, battle }: { quest: Quest | null; battle: 
               <span>
                 Tip QR
                 <span className="mt-0.5 block text-xs text-muted">
-                  A QR viewers scan to tip from their phones, with just an email.{" "}
+                  A QR viewers scan to tip from their phones, with just a passkey.{" "}
                   It needs this site to be reachable from their phones.
                 </span>
               </span>

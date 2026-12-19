@@ -13,7 +13,7 @@ export function FinalCta() {
           <h2 id="cta-title" className="text-3xl">
             Start your character in under a minute
           </h2>
-          <p className="mt-3 text-base text-on-inverse-muted">Sign in with your email. No app, no wallet, no real money while we&rsquo;re on testnet.</p>
+          <p className="mt-3 text-base text-on-inverse-muted">Sign in with a passkey. No app, no wallet, no real money while we&rsquo;re on testnet.</p>
         </div>
         <div data-rise className="relative">
           <AuthDialog

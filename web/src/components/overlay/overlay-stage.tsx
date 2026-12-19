@@ -77,7 +77,7 @@ function TipQr({ url }: { url: string }) {
         <p className="font-mono text-[18px] text-bc-muted">Tip from your phone</p>
         <p className="mt-1 text-[28px] font-medium leading-tight">Scan to tip</p>
         <p className="mt-1 font-mono text-[18px] text-bc-muted">
-          sign in with email, no app needed
+          sign in with a passkey, no app needed
         </p>
         <p className="mt-2 truncate font-mono text-[18px] text-bc-signal">{shown}</p>
       </div>

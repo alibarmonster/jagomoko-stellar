@@ -85,7 +85,7 @@ export function PickSideSheet({
         {!ready ? (
           <>
             <DialogTitle className="sr-only">Create your character to pick a side</DialogTitle>
-            <DialogDescription className="sr-only">Sign in with your email, choose a role and add practice gold.</DialogDescription>
+            <DialogDescription className="sr-only">Sign in with a passkey, choose a role and add practice gold.</DialogDescription>
             <AuthFlow />
           </>
         ) : status === "done" && reward && done ? (

@@ -42,7 +42,7 @@ export function FairByDesign() {
             <h3 className="mt-6 text-base text-ink">{r.title}</h3>
             <p className="mt-2 flex-1 text-sm text-muted">{r.text}</p>
             <a
-              href={`${REPO_URL}/blob/main/contracts-stellar/contracts/${r.file}`}
+              href={`${REPO_URL}/blob/stellar/contracts-stellar/contracts/${r.file}`}
               target="_blank"
               rel="noopener noreferrer"
               className="mt-5 inline-flex items-center gap-1 self-start rounded-xs font-mono text-xs text-ink underline decoration-line-strong underline-offset-4 transition hover:decoration-ink"

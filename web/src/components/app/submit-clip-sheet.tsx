@@ -66,7 +66,7 @@ export function SubmitClipSheet({ bounty, open, onOpenChange }: { bounty: Bounty
         {!bounty ? null : !session.signedIn || !character ? (
           <>
             <DialogTitle className="sr-only">Create your character to send a clip</DialogTitle>
-            <DialogDescription className="sr-only">Sign in with your email and choose a role.</DialogDescription>
+            <DialogDescription className="sr-only">Sign in with a passkey and choose a role.</DialogDescription>
             <AuthFlow />
           </>
         ) : status === "done" && reward ? (

@@ -5,7 +5,7 @@ import { Section } from "./section";
 export const FAQS: { q: string; a: React.ReactNode }[] = [
   {
     q: "Do I need crypto to play?",
-    a: "No. You sign in with your email and we create your account behind the scenes. There's no wallet to install, no seed phrase and no network fee to think about. While jagomoko is on a test network, we add practice gold to your account for free.",
+    a: "No. You sign in with a passkey (your fingerprint, face or device PIN) and we create your account behind the scenes. There's no wallet to install, no seed phrase and no network fee to think about. While jagomoko is on a test network, we add practice gold to your account for free.",
   },
   {
     q: "Where does my money go when I back a quest?",

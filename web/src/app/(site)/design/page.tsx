@@ -234,7 +234,7 @@ export default function DesignPage() {
             <TabsContent value="c"><p className="text-sm text-muted">Judges panel.</p></TabsContent>
           </Tabs>
           <Accordion type="single" collapsible className="border-t border-line">
-            <AccordionItem value="1"><AccordionTrigger>Do I need crypto to play?</AccordionTrigger><AccordionContent>No. You sign in with your email.</AccordionContent></AccordionItem>
+            <AccordionItem value="1"><AccordionTrigger>Do I need crypto to play?</AccordionTrigger><AccordionContent>No. You sign in with a passkey.</AccordionContent></AccordionItem>
             <AccordionItem value="2"><AccordionTrigger>Is this real money?</AccordionTrigger><AccordionContent>Not yet. It runs on a test network.</AccordionContent></AccordionItem>
           </Accordion>
         </div>

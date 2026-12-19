@@ -110,7 +110,7 @@ export function AuthShowcase({ stage, role, className }: { stage: ShowcaseStage;
         <div className="mt-5 grid grid-cols-3 gap-2">
           <Stat value={formatUsd(PRACTICE_GOLD)} label="practice gold" />
           <Stat value="4" label="roles to pick" />
-          <Stat value="1" label="email to start" />
+          <Stat value="1" label="passkey to start" />
         </div>
         <div className="mt-5 flex items-center justify-between">
           <div className="flex gap-1.5" role="tablist" aria-label="Slides">
