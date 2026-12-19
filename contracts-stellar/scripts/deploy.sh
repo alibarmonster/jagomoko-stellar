@@ -128,6 +128,6 @@ jq -n --argjson start "$START_LEDGER" --arg admin "$ADMIN" --argjson dec "$dec" 
     PoolVault: $pool, XLM: $xlm, Reflector: $refl },
   reflectorAsset: $asset, reflectorDecimals: $dec, reflectorMock: false, wasmHashes: $wasm }' > "$DEPLOY_FILE"
 
-# Extend every instance and wasm listed in the json we just wrote.
+# Extend every instance, wasm and persistent entry (the role grants just made) of the json we just wrote.
 "$(dirname "${BASH_SOURCE[0]}")/extend-ttl.sh" testnet
 echo "done: $DEPLOY_FILE"
