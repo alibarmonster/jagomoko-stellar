@@ -39,6 +39,7 @@ function setup(opts: { supported?: boolean; registration?: () => Promise<never>;
     buildTransaction: vi.fn(),
     signChallenge: vi.fn(),
     registerPasskey: vi.fn(async () => {}),
+    recordDeploy: vi.fn(async () => {}),
   };
   const wallet = createWalletController(deps);
   const seen: string[] = [];
@@ -85,32 +86,106 @@ describe("wallet: passkey cancelled or unsupported (Review Focus #5)", () => {
     expect(webAuthn.startAuthentication).not.toHaveBeenCalled();
   });
 
-  it("a failed deploy leaves the viewer off with the reason, never stuck starting", async () => {
-    const kit = {
-      createWallet: vi.fn(async () => ({ submitResult: { success: false, error: new Error("Transaction fee (9 stroops) exceeds remaining budget (1 stroops).") } })),
-    } as unknown as WalletKit;
-    const wallet = createWalletController({ kit: () => kit, webauthnSupported: () => true, buildTransaction: vi.fn(), signChallenge: vi.fn(), registerPasskey: vi.fn() });
+  it("a failed relay submission leaves the viewer off with the reason, never stuck starting", async () => {
+    const { kit } = stubKit({ send: async () => ({ success: false, error: "Transaction fee (9 stroops) exceeds remaining budget (1 stroops)." }) });
+    const wallet = createWalletController(stubDeps(kit));
     await expect(wallet.create("Alice")).resolves.toEqual({ ok: false, error: "We couldn't cover the network fee just now. Try again in a moment." });
-    expect(kit.createWallet).toHaveBeenCalledWith("jagomoko", "Alice", { autoSubmit: true });
+    expect(kit.createWallet).toHaveBeenCalledWith("jagomoko", "Alice", { autoSubmit: false });
     expect(wallet.get().state).toEqual({ status: "off" });
   });
 
-  it("a created wallet is ready, and its passkey is registered for /api/profile", async () => {
-    const publicKey = new Uint8Array(65).fill(4);
-    const kit = {
-      contractId: "CWALLET",
-      credentialId: "cred-1",
-      createWallet: vi.fn(async () => ({ contractId: "CWALLET", credentialId: "cred-1", publicKey, submitResult: { success: true, hash: "h", ledger: 9 } })),
-    } as unknown as WalletKit;
-    const registerPasskey = vi.fn(async () => {});
-    const wallet = createWalletController({ kit: () => kit, webauthnSupported: () => true, buildTransaction: vi.fn(), signChallenge: vi.fn(), registerPasskey });
+  it("files the passkey before the deploy is sent (while the credential id is still private), then deploys and connects", async () => {
+    const { kit, events } = stubKit();
+    const deps = stubDeps(kit, events);
+    const wallet = createWalletController(deps);
     await expect(wallet.create()).resolves.toEqual({ ok: true });
     const state = wallet.get().state;
-    expect(state.status).toBe("ready");
-    expect(state.status === "ready" && state.account.address).toBe("CWALLET");
-    expect(registerPasskey).toHaveBeenCalledWith({ address: "CWALLET", credentialId: "cred-1", publicKey });
+    expect(state.status === "ready" && state.account.address).toBe(WALLET);
+    await vi.waitFor(() => expect(events.filter((e) => e === "register")).toHaveLength(2));
+    // filed first, then the relay sends the deploy, the ledger is recorded, and the kit connects without a prompt
+    expect(events).toEqual(["createWallet", "register", "send", "recordDeploy", "connectWallet", "register"]);
+    expect(deps.registerPasskey).toHaveBeenCalledWith(IDENTITY);
+    expect(kit.relayer!.send).toHaveBeenCalledWith("FUNC", ["AUTH"]);
+    expect(deps.recordDeploy).toHaveBeenCalledWith("cred-1", HASH);
+    expect(kit.connectWallet).toHaveBeenCalledWith({ credentialId: "cred-1", contractId: WALLET });
+  });
+
+  it("a failed registration does not stop the deploy, and signing a name links the passkey first", async () => {
+    const { kit, events } = stubKit();
+    const deps = stubDeps(kit, events);
+    let failures = 2; // the filing before the deploy and the one after it
+    vi.mocked(deps.registerPasskey).mockImplementation(async () => {
+      events.push("register");
+      if (failures-- > 0) throw new Error("409 This account already has a passkey on file.");
+    });
+    const wallet = createWalletController(deps);
+    await expect(wallet.create()).resolves.toEqual({ ok: true });
+    const state = wallet.get().state;
+    if (state.status !== "ready") throw new Error("not ready");
+    await vi.waitFor(() => expect(events.filter((e) => e === "register")).toHaveLength(2));
+    await state.account.signMessage("hello");
+    expect(events.filter((e) => e === "register")).toHaveLength(3);
+    expect(deps.signChallenge).toHaveBeenCalledTimes(1);
+  });
+
+  it("says so when the passkey can't be linked, instead of signing a name the server will refuse", async () => {
+    const { kit, events } = stubKit();
+    const deps = stubDeps(kit, events);
+    vi.mocked(deps.registerPasskey).mockRejectedValue(new TypeError("Failed to fetch"));
+    const wallet = createWalletController(deps);
+    await wallet.create();
+    const state = wallet.get().state;
+    if (state.status !== "ready") throw new Error("not ready");
+    await expect(state.account.signMessage("hello")).rejects.toThrow("We couldn't link your passkey to your account just now. Try again in a moment.");
+    expect(deps.signChallenge).not.toHaveBeenCalled();
   });
 });
+
+const WALLET = "CDW5MWWFQCJ22QLCSHRYL4QDEAFEMOOKEPYO6BMYHS33BDIYIOJFBQ3Z";
+const HASH = "ab".repeat(32);
+const PUBLIC_KEY = new Uint8Array(65).fill(4);
+const IDENTITY = { address: WALLET, credentialId: "cred-1", publicKey: PUBLIC_KEY };
+
+/** A kit stand-in for the create flow: the relay (Channels behind it) and the chain are what it fakes. */
+function stubKit(opts: { send?: () => Promise<{ success: boolean; hash?: string; error?: string }> } = {}) {
+  const events: string[] = [];
+  const kit = {
+    contractId: undefined as string | undefined,
+    credentialId: undefined as string | undefined,
+    createWallet: vi.fn(async () => {
+      events.push("createWallet");
+      return { contractId: WALLET, credentialId: "cred-1", publicKey: PUBLIC_KEY, relayerPayload: { func: "FUNC", auth: ["AUTH"] } };
+    }),
+    connectWallet: vi.fn(async () => {
+      events.push("connectWallet");
+      kit.contractId = WALLET;
+      kit.credentialId = "cred-1";
+      return { contractId: WALLET, credentialId: "cred-1", credential: { publicKey: PUBLIC_KEY } };
+    }),
+    relayer: {
+      send: vi.fn(async () => {
+        events.push("send");
+        return opts.send ? opts.send() : { success: true, hash: HASH };
+      }),
+    },
+  };
+  return { kit: kit as unknown as WalletKit & typeof kit, events };
+}
+
+function stubDeps(kit: WalletKit, events: string[] = []): WalletDeps {
+  return {
+    kit: () => kit,
+    webauthnSupported: () => true,
+    buildTransaction: vi.fn(),
+    signChallenge: vi.fn(async () => ({ id: "cred-1" })),
+    registerPasskey: vi.fn(async () => {
+      events.push("register");
+    }),
+    recordDeploy: vi.fn(async () => {
+      events.push("recordDeploy");
+    }),
+  };
+}
 
 describe("wallet: the account", () => {
   const calls = createCalls(CONTRACTS, "CDW5MWWFQCJ22QLCSHRYL4QDEAFEMOOKEPYO6BMYHS33BDIYIOJFBQ3Z");

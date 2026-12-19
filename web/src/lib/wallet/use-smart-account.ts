@@ -2,7 +2,7 @@
 
 import * as React from "react";
 import { browserSupportsWebAuthn, startAuthentication, startRegistration } from "@simplewebauthn/browser";
-import { contract, hash } from "@stellar/stellar-sdk";
+import { contract, hash, rpc } from "@stellar/stellar-sdk";
 import { LocalStorageAdapter, SmartAccountKit, type StorageAdapter, type TransactionResult } from "smart-account-kit";
 import type { Call } from "../chain/calls";
 import { NETWORK_PASSPHRASE, RPC_URL } from "../chain/config";
@@ -33,7 +33,14 @@ export type AccountStatus =
 export type WalletResult = { ok: true } | { ok: false; error: string };
 
 /** What the wallet uses of smart-account-kit (the real SmartAccountKit in the browser). */
-export type WalletKit = Pick<SmartAccountKit, "createWallet" | "connectWallet" | "disconnect" | "signAndSubmit" | "contractId" | "credentialId">;
+export type WalletKit = Pick<SmartAccountKit, "createWallet" | "connectWallet" | "disconnect" | "signAndSubmit" | "contractId" | "credentialId" | "relayer">;
+
+/** The account and the passkey that signs for it, as /api/profile/passkey files it. */
+export interface PasskeyIdentity {
+  address: string;
+  credentialId: string;
+  publicKey: Uint8Array;
+}
 
 export interface WalletDeps {
   kit: () => WalletKit;
@@ -43,16 +50,25 @@ export interface WalletDeps {
   buildTransaction: (call: Call) => Promise<Parameters<WalletKit["signAndSubmit"]>[0]>;
   /** a WebAuthn assertion by this credential over `challenge` */
   signChallenge: (credentialId: string, challenge: Uint8Array) => Promise<unknown>;
-  /** tells /api/profile which passkey belongs to the account, so it can check name signatures */
-  registerPasskey: (p: { address: string; credentialId: string; publicKey: Uint8Array }) => Promise<void>;
+  /** tells /api/profile which passkey belongs to the account, so it can check name signatures; rejects when refused */
+  registerPasskey: (p: PasskeyIdentity) => Promise<void>;
+  /** waits for the deploy transaction and records it in the kit's storage, as the kit's own submit does */
+  recordDeploy: (credentialId: string, hash: string) => Promise<void>;
 }
 
 const NO_PASSKEYS = "This browser can't use passkeys. Try Chrome, Safari or Edge.";
+const NOT_LINKED = "We couldn't link your passkey to your account just now. Try again in a moment.";
 const APP_NAME = "jagomoko";
 const PASSKEY_USER = "jagomoko player";
 
 /** Sends one call from the connected account. Exported for tests. */
-export function makeAccount(kit: WalletKit, deps: Pick<WalletDeps, "buildTransaction" | "signChallenge">): ViewerAccount {
+export function makeAccount(
+  kit: WalletKit,
+  deps: Pick<WalletDeps, "buildTransaction" | "signChallenge"> & {
+    /** makes sure /api/profile has this passkey on file before a name is signed */
+    ensureRegistered?: () => Promise<void>;
+  },
+): ViewerAccount {
   const address = kit.contractId;
   const credentialId = kit.credentialId;
   if (!address || !credentialId) throw new Error("The wallet is not connected.");
@@ -72,6 +88,7 @@ export function makeAccount(kit: WalletKit, deps: Pick<WalletDeps, "buildTransac
       return { hash: result.hash, blockNumber: BigInt(result.ledger ?? 0) };
     },
     async signMessage(message) {
+      await deps.ensureRegistered?.();
       const challenge = hash(new TextEncoder().encode(message));
       return JSON.stringify(await deps.signChallenge(credentialId, challenge));
     },
@@ -105,6 +122,25 @@ export function createWalletController(deps: WalletDeps) {
     for (const l of listeners) l();
   };
 
+  /**
+   * The passkey filing at /api/profile/passkey for the current account: done before a create's deploy,
+   * again once the account is ready (the server then checks it against the chain), and once more before
+   * a name is signed if neither went through.
+   */
+  let filing: { address: string; done: Promise<boolean> } | null = null;
+  const file = (identity: PasskeyIdentity) => {
+    const done = deps.registerPasskey(identity).then(
+      () => true,
+      () => false,
+    );
+    filing = { address: identity.address, done };
+    return done;
+  };
+  const ensureRegistered = (identity: { address: string; credentialId: string; publicKey?: Uint8Array }) => async () => {
+    if (filing?.address === identity.address && (await filing.done)) return;
+    if (!identity.publicKey || !(await file({ ...identity, publicKey: identity.publicKey }))) throw new FriendlyError(NOT_LINKED);
+  };
+
   /** Runs one connect/create attempt; a newer attempt wins over an older one that finishes late. */
   async function run(start: (kit: WalletKit) => Promise<{ address: string; credentialId: string; publicKey?: Uint8Array } | null | string>): Promise<WalletResult> {
     const mine = ++attempt;
@@ -122,12 +158,10 @@ export function createWalletController(deps: WalletDeps) {
         set({ state: { status: "off" }, error });
         return error ? { ok: false, error } : { ok: true };
       }
-      const account = makeAccount(kit, deps);
+      const account = makeAccount(kit, { ...deps, ensureRegistered: ensureRegistered(outcome) });
       set({ state: { status: "ready", account }, error: null });
-      if (outcome.publicKey) {
-        // best effort: without it only name changes are refused, and the next sign-in registers again
-        void deps.registerPasskey({ address: outcome.address, credentialId: outcome.credentialId, publicKey: outcome.publicKey }).catch(() => undefined);
-      }
+      // in the background: a failure is retried (and reported) when a name is signed
+      if (outcome.publicKey) void file({ address: outcome.address, credentialId: outcome.credentialId, publicKey: outcome.publicKey });
       return { ok: true };
     } catch (error) {
       const message = friendlyError(error);
@@ -152,14 +186,28 @@ export function createWalletController(deps: WalletDeps) {
       });
     },
 
-    /** "Create with passkey": a new passkey and its wallet, deployed through the relay. */
+    /**
+     * "Create with passkey": a new passkey and its wallet, deployed through the relay. The kit's manual
+     * route (README "Submit it yourself"): createWallet with autoSubmit off gives the deploy's
+     * `{ func, auth }`; the passkey is filed at /api/profile/passkey while its credential id is still
+     * known only to this browser; then the relay sends the deploy, the ledger is recorded the way the
+     * kit's own submit records it (dist/kit/deploy-ops.js lines 170-182), and connectWallet connects
+     * without a prompt (the stored credential is locally approved: dist/kit/wallet-ops.js).
+     */
     create(name?: string): Promise<WalletResult> {
       return run(async (kit) => {
-        const created = await kit.createWallet(APP_NAME, name?.trim() || PASSKEY_USER, { autoSubmit: true });
-        if (!created.submitResult?.success) {
-          return created.submitResult ? friendlyError(created.submitResult.error) : "We couldn't create your account. Try again.";
-        }
-        return { address: created.contractId, credentialId: created.credentialId, publicKey: created.publicKey };
+        const created = await kit.createWallet(APP_NAME, name?.trim() || PASSKEY_USER, { autoSubmit: false });
+        const payload = created.relayerPayload;
+        if (!payload || !kit.relayer) return "We couldn't create your account. Try again.";
+        const identity = { address: created.contractId, credentialId: created.credentialId, publicKey: created.publicKey };
+        await file(identity); // a refusal is retried once the deploy has landed, then checked against the chain
+        const sent = await kit.relayer.send(payload.func, payload.auth);
+        if (!sent.success) return friendlyError(sent.error ?? "relay: the deploy was not sent");
+        if (!sent.hash || !/^[0-9a-f]{64}$/i.test(sent.hash)) return friendlyError("relay: no transaction hash");
+        await deps.recordDeploy(identity.credentialId, sent.hash);
+        const connected = await kit.connectWallet({ credentialId: identity.credentialId, contractId: identity.address });
+        if (!connected) return "We couldn't create your account. Try again.";
+        return identity;
       });
     },
 
@@ -188,14 +236,15 @@ export type WalletController = ReturnType<typeof createWalletController>;
 
 // ---- the browser wiring ---------------------------------------------------------------------------------
 
-/** Tells /api/profile which passkey signs for this account (trust on first use, see profile-routes). */
-async function registerPasskey(p: { address: string; credentialId: string; publicKey: Uint8Array }) {
-  await fetch("/api/profile/passkey", {
+/** Tells /api/profile which passkey signs for this account (see lib/server/passkeys.ts). Rejects when refused. */
+async function registerPasskey(p: PasskeyIdentity) {
+  const res = await fetch("/api/profile/passkey", {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({ address: p.address, credentialId: p.credentialId, publicKey: toBase64Url(p.publicKey) }),
     cache: "no-store",
   });
+  if (!res.ok) throw new Error(`passkey filing refused: ${res.status}`);
 }
 
 function browserDeps(storage: StorageAdapter = new LocalStorageAdapter()): WalletDeps {
@@ -236,6 +285,18 @@ function browserDeps(storage: StorageAdapter = new LocalStorageAdapter()): Walle
         },
       }),
     registerPasskey,
+    async recordDeploy(credentialId, hash) {
+      const tx = await new rpc.Server(RPC_URL).pollTransaction(hash, { attempts: 15 });
+      if (tx.status === "FAILED") throw new Error("The account deploy failed on-chain");
+      if (tx.status !== "SUCCESS") throw new Error("The account deploy is not confirmed yet. It may still submit.");
+      await storage.update(credentialId, {
+        deploymentStatus: "deployed",
+        deploymentError: undefined,
+        deploymentTransactionHash: hash,
+        creationTransactionHash: hash,
+        creationLedger: tx.ledger,
+      });
+    },
   };
 }
 
