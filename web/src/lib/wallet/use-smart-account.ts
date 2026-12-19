@@ -6,7 +6,7 @@ import { contract, hash, rpc } from "@stellar/stellar-sdk";
 import { LocalStorageAdapter, SmartAccountKit, type StorageAdapter, type TransactionResult } from "smart-account-kit";
 import type { Call } from "../chain/calls";
 import { NETWORK_PASSPHRASE, RPC_URL } from "../chain/config";
-import { FriendlyError, friendlyError } from "../chain/errors";
+import { FriendlyError, friendlyError, RELAY_OFF } from "../chain/errors";
 import { ACCOUNT_WASM_HASH, INDEXER_URL, RELAYER_URL, toBase64Url, WEBAUTHN_VERIFIER_ADDRESS } from "./kit-config";
 
 /**
@@ -46,6 +46,8 @@ export interface WalletDeps {
   kit: () => WalletKit;
   /** false in a browser without WebAuthn (or on the server) */
   webauthnSupported: () => boolean;
+  /** whether this server's fee relay is on (GET /api/relay); create and sign-in need it */
+  relayConfigured: () => Promise<boolean>;
   /** simulates one call, ready for the kit to sign (an AssembledTransaction) */
   buildTransaction: (call: Call) => Promise<Parameters<WalletKit["signAndSubmit"]>[0]>;
   /** a WebAuthn assertion by this credential over `challenge` */
@@ -142,7 +144,10 @@ export function createWalletController(deps: WalletDeps) {
   };
 
   /** Runs one connect/create attempt; a newer attempt wins over an older one that finishes late. */
-  async function run(start: (kit: WalletKit) => Promise<{ address: string; credentialId: string; publicKey?: Uint8Array } | null | string>): Promise<WalletResult> {
+  async function run(
+    start: (kit: WalletKit) => Promise<{ address: string; credentialId: string; publicKey?: Uint8Array } | null | string>,
+    opts: { needsRelay?: boolean } = {},
+  ): Promise<WalletResult> {
     const mine = ++attempt;
     if (!deps.webauthnSupported()) {
       set({ state: { status: "off" }, error: NO_PASSKEYS });
@@ -150,6 +155,11 @@ export function createWalletController(deps: WalletDeps) {
     }
     set({ state: { status: "starting" }, error: null });
     try {
+      // with no fee relay nothing can be sent: say so before a passkey (and a wallet) is made for nothing
+      if (opts.needsRelay && !(await deps.relayConfigured().catch(() => true))) {
+        if (mine === attempt) set({ state: { status: "off" }, error: RELAY_OFF });
+        return { ok: false, error: RELAY_OFF };
+      }
       const kit = deps.kit();
       const outcome = await start(kit);
       if (mine !== attempt) return { ok: false, error: "Superseded." };
@@ -202,13 +212,13 @@ export function createWalletController(deps: WalletDeps) {
         const identity = { address: created.contractId, credentialId: created.credentialId, publicKey: created.publicKey };
         await file(identity); // a refusal is retried once the deploy has landed, then checked against the chain
         const sent = await kit.relayer.send(payload.func, payload.auth);
-        if (!sent.success) return friendlyError(sent.error ?? "relay: the deploy was not sent");
+        if (!sent.success) return friendlyError([sent.errorCode, sent.error ?? "relay: the deploy was not sent"].filter(Boolean).join(": "));
         if (!sent.hash || !/^[0-9a-f]{64}$/i.test(sent.hash)) return friendlyError("relay: no transaction hash");
         await deps.recordDeploy(identity.credentialId, sent.hash);
         const connected = await kit.connectWallet({ credentialId: identity.credentialId, contractId: identity.address });
         if (!connected) return "We couldn't create your account. Try again.";
         return identity;
-      });
+      }, { needsRelay: true });
     },
 
     /** "Sign in with passkey": the stored session, else the passkey the viewer picks. */
@@ -217,7 +227,7 @@ export function createWalletController(deps: WalletDeps) {
         const connected = await kit.connectWallet({ prompt: true });
         if (!connected) return "We couldn't find an account for that passkey.";
         return { address: connected.contractId, credentialId: connected.credentialId, publicKey: connected.credential?.publicKey };
-      });
+      }, { needsRelay: true });
     },
 
     async disconnect(): Promise<void> {
@@ -265,6 +275,11 @@ function browserDeps(storage: StorageAdapter = new LocalStorageAdapter()): Walle
         webAuthn: { startRegistration, startAuthentication },
       })),
     webauthnSupported: () => typeof window !== "undefined" && browserSupportsWebAuthn(),
+    async relayConfigured() {
+      const res = await fetch("/api/relay", { cache: "no-store" });
+      if (!res.ok) return true; // unknown: let the relay answer for itself
+      return (await res.json()).configured !== false;
+    },
     buildTransaction: (call) =>
       contract.AssembledTransaction.build({
         contractId: call.contract,

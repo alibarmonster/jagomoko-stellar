@@ -95,6 +95,11 @@ function channelsFailure(error: unknown, key: string): Failure {
   return { status: 502, code: "RELAY_FAILED", error: "The fee relay failed" };
 }
 
+/** Whether this server can relay at all (a Channels API key is set). Says nothing about the key itself. */
+export function relayConfigured(env: RelayEnv): boolean {
+  return (env.CHANNELS_API_KEY?.trim() ?? "") !== "";
+}
+
 export async function relay(body: unknown, env: RelayEnv, ctx: RelayContext): Promise<Response> {
   const parsed = parseBody(body);
   if ("status" in parsed) return failure(parsed);
@@ -117,7 +122,7 @@ export async function relay(body: unknown, env: RelayEnv, ctx: RelayContext): Pr
   if (slow) return slow;
 
   const apiKey = env.CHANNELS_API_KEY?.trim() ?? "";
-  if (!apiKey) {
+  if (!relayConfigured(env)) {
     return failure({ status: 503, code: "RELAY_NOT_CONFIGURED", error: "The fee relay is not configured on this server (CHANNELS_API_KEY is not set)" });
   }
 

@@ -104,6 +104,11 @@ const BY_CONTRACT_NAME: Partial<Record<ErrorContract | "xlm", Record<string, str
   },
 };
 
+const RELAY_OFF_TEXT = "Transactions are off on this server. Add CHANNELS_API_KEY to turn them on (see the README).";
+
+/** What the viewer reads when this server has no fee relay (CHANNELS_API_KEY unset): nothing can be sent. */
+export const RELAY_OFF = RELAY_OFF_TEXT;
+
 /** [pattern on the error text, message]. Checked in order, first match wins. */
 const BY_TEXT: [RegExp, string][] = [
   // a passkey prompt the viewer closed (WebAuthn says NotAllowedError, also on its own timeout)
@@ -115,6 +120,9 @@ const BY_TEXT: [RegExp, string][] = [
   [/it may still submit|WAIT_TIMEOUT/i, "This is taking longer than usual. Check again in a minute before you try again."],
   // Channels' pool is busy, or the signature would expire before it could be sent: a retry fixes both
   [/too many transactions queued|POOL_CAPACITY|signatureExpirationLedger too close/i, "That didn't go through. Try again in a moment."],
+  // the relay is switched off on this server, or refuses this call: retrying will not change either
+  [/RELAY_NOT_CONFIGURED|fee relay is not configured|CHANNELS_API_KEY is not set/i, RELAY_OFF_TEXT],
+  [/POLICY_REJECTED|not covered by the relay/i, "The app doesn't cover the fee for this action, so it wasn't sent."],
   // the relay (/api/relay, lib/server/relay-proxy.ts) and OpenZeppelin Channels behind it pay the fee
   [/\brelay|\bchannels?\b|insufficient ?fee|tx_?insufficient_?fee|sponsor|daily limit|quota|exceeds remaining budget|FEE_LIMIT_EXCEEDED/i, "We couldn't cover the network fee just now. Try again in a moment."],
   [/tx_?bad_?seq|tx_?too_?late|tx_?too_?early|already known|try_again_later|TRY_AGAIN_LATER/i, "That didn't go through. Try again in a moment."],

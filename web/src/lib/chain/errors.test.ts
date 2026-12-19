@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { StrKey } from "@stellar/stellar-sdk";
 import { CONTRACTS } from "./config";
-import { FriendlyError, friendlyError, GENERIC_ERROR } from "./errors";
+import { FriendlyError, friendlyError, GENERIC_ERROR, RELAY_OFF } from "./errors";
 
 const REVERTED = "That didn't go through. Check the details and try again.";
 
@@ -106,9 +106,7 @@ describe("friendlyError: passkeys, relay and network", () => {
   it("knows the real Channels and relay failures", () => {
     const fee = "We couldn't cover the network fee just now. Try again in a moment.";
     // lib/server/relay-proxy.ts messages and the Channels plugin's own (dist/plugin/fee-tracking.js, pool.js, submit.js)
-    expect(friendlyError(new Error("The fee relay is not configured on this server (CHANNELS_API_KEY is not set)"))).toBe(fee);
     expect(friendlyError(new Error("The fee relay refused this server's credentials"))).toBe(fee);
-    expect(friendlyError(new Error("Not covered by the relay: the invocation calls usd.transfer"))).toBe(fee);
     expect(friendlyError(new Error("Transaction fee (120 stroops) exceeds remaining budget (5 stroops). Consumed: 9/10 stroops."))).toBe(fee);
     expect(friendlyError(new Error("Too many transactions queued. Please try again later"))).toBe("That didn't go through. Try again in a moment.");
     expect(friendlyError(new Error("Auth entry signatureExpirationLedger too close to current ledger (expires in 3 ledgers, minimum 10 required)"))).toBe(
@@ -118,6 +116,18 @@ describe("friendlyError: passkeys, relay and network", () => {
       "This is taking longer than usual. Check again in a minute before you try again.",
     );
     expect(friendlyError(new Error("Rate limit exceeded for this account"))).toBe("Slow down a little, then try again.");
+  });
+
+  it("a relay that is switched off or refuses the call is not a 'try again'", () => {
+    // lib/server/relay-proxy.ts: 503 RELAY_NOT_CONFIGURED and 403 POLICY_REJECTED, as the kit hands them on
+    const off = "Transactions are off on this server. Add CHANNELS_API_KEY to turn them on (see the README).";
+    expect(RELAY_OFF).toBe(off);
+    expect(friendlyError(new Error("The fee relay is not configured on this server (CHANNELS_API_KEY is not set)"))).toBe(off);
+    expect(friendlyError(new Error("RELAY_NOT_CONFIGURED"))).toBe(off);
+    const refused = "The app doesn't cover the fee for this action, so it wasn't sent.";
+    expect(friendlyError(new Error("Not covered by the relay: the invocation calls usd.transfer"))).toBe(refused);
+    expect(friendlyError(new Error("POLICY_REJECTED: Not covered by the relay: only { func, auth } submissions are relayed"))).toBe(refused);
+    for (const message of [off, refused]) expect(message).not.toMatch(/try again/i);
   });
 
   it("matches the word channel only as a word", () => {

@@ -1,6 +1,6 @@
 import { CONTRACTS } from "@/lib/chain/config";
 import { clientKey, readBody } from "@/lib/server/jsonrpc";
-import { relay } from "@/lib/server/relay-proxy";
+import { relay, relayConfigured } from "@/lib/server/relay-proxy";
 import { relayLimits } from "@/lib/server/runtime";
 
 // The fee relay smart-account-kit posts to. See lib/server/relay-proxy.ts.
@@ -11,6 +11,11 @@ export const maxDuration = 60;
 
 const json = (status: number, body: unknown) =>
   new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json", "cache-control": "no-store" } });
+
+/** `{ configured }`: whether transactions can be sent through this server (a Channels key is set). Never the key. */
+export async function GET() {
+  return json(200, { configured: relayConfigured({ CHANNELS_API_KEY: process.env.CHANNELS_API_KEY }) });
+}
 
 export async function POST(request: Request) {
   const text = await readBody(request);

@@ -65,7 +65,7 @@ Stop with `docker compose down`. Add `-v` to delete the indexer database too; th
 
 ### Turn on transactions (optional)
 
-Without a key, everything loads and shows live data, and anything that needs a transaction stops with "We couldn't cover the network fee just now." That message comes from `/api/relay`, which answers 503 when no relay key is set. To send real testnet transactions:
+Without a key, everything loads and shows live data, but nothing can be sent. **Create with passkey** and **Sign in with passkey** check `GET /api/relay` (which only says `{ "configured": false }`, never the key) first and stop with "Transactions are off on this server. Add CHANNELS_API_KEY to turn them on (see the README).", without asking for a passkey. Anything that still reaches the relay without a key gets a 503 `RELAY_NOT_CONFIGURED` and the same message. To send real testnet transactions:
 
 1. Get a free testnet API key at https://channels.openzeppelin.com/testnet/gen.
 2. Put it in your local `.env` as `CHANNELS_API_KEY=...` (never commit it). It is read only by the server at run time.
@@ -202,7 +202,7 @@ jagomoko runs on testnet only. Nothing here has monetary value, and there is no 
 - **Entry TTL.** Soroban archives storage entries whose TTL runs out. The contracts extend what they read or write to about 30 days, and `contracts-stellar/scripts/extend-ttl.sh testnet` extends every instance, wasm and persistent entry of the deployment (role grants, guilds, characters, jury pool, quests, ...) to the network maximum, about 180 days. It was last run on 2026-12-19, so the deployment lives until mid-June 2027 (ledger 9428958 or later). Re-run it before then; it skips entries that are already extended, so it is safe to repeat. See [Entry TTL](contracts-stellar/README.md#entry-ttl).
 - **Event retention.** Soroban RPC keeps about 7 days of events. Data older than that comes from the committed indexer snapshot. If the snapshot's cursor is older than the RPC's oldest ledger, the events in between are lost: the indexer logs and records the gap (`_meta.gap`), and then skips, logs and records (`_meta.skipped`) any later event that depends on them instead of stalling. Entities touched only inside the gap stay missing or stale.
 - **Cross-chain tips removed.** The LayerZero tips from Sepolia in the EVM version are not part of the Stellar port.
-- **The live passkey and relay flow needs your own Channels key** ([Turn on transactions](#turn-on-transactions-optional)). Without it the app is read-only.
+- **The live passkey and relay flow needs your own Channels key** ([Turn on transactions](#turn-on-transactions-optional)). Without it the app is read-only, and the passkey buttons say that transactions are off instead of creating a passkey.
 - **Local stack secrets.** The Postgres password and Hasura admin secret `testing` in `docker-compose.yml` are for the local stack only.
 - **Names without Redis.** With no Upstash Redis configured (as in Docker), character names are kept in a file in the `webdata` volume and filed passkeys in memory. A passkey is filed again on the next sign-in.
 

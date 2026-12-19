@@ -3,7 +3,7 @@ import { hash } from "@stellar/stellar-sdk";
 import { MemoryStorage, SmartAccountKit } from "smart-account-kit";
 import { createCalls } from "../chain/calls";
 import { CONTRACTS, NETWORK_PASSPHRASE, RPC_URL } from "../chain/config";
-import { friendlyError } from "../chain/errors";
+import { friendlyError, RELAY_OFF } from "../chain/errors";
 import { ACCOUNT_WASM_HASH, RELAYER_URL, WEBAUTHN_VERIFIER_ADDRESS } from "./kit-config";
 import { createWalletController, makeAccount, type WalletDeps, type WalletKit } from "./use-smart-account";
 
@@ -27,7 +27,9 @@ function realKit(webAuthn: { startRegistration: () => Promise<never>; startAuthe
   });
 }
 
-function setup(opts: { supported?: boolean; registration?: () => Promise<never>; authentication?: () => Promise<never> } = {}) {
+function setup(
+  opts: { supported?: boolean; relay?: () => Promise<boolean>; registration?: () => Promise<never>; authentication?: () => Promise<never> } = {},
+) {
   const webAuthn = {
     startRegistration: vi.fn(opts.registration ?? (() => Promise.reject(cancelled()))),
     startAuthentication: vi.fn(opts.authentication ?? (() => Promise.reject(cancelled()))),
@@ -36,6 +38,7 @@ function setup(opts: { supported?: boolean; registration?: () => Promise<never>;
   const deps: WalletDeps = {
     kit: () => kit,
     webauthnSupported: () => opts.supported ?? true,
+    relayConfigured: vi.fn(opts.relay ?? (async () => true)),
     buildTransaction: vi.fn(),
     signChallenge: vi.fn(),
     registerPasskey: vi.fn(async () => {}),
@@ -147,7 +150,7 @@ const PUBLIC_KEY = new Uint8Array(65).fill(4);
 const IDENTITY = { address: WALLET, credentialId: "cred-1", publicKey: PUBLIC_KEY };
 
 /** A kit stand-in for the create flow: the relay (Channels behind it) and the chain are what it fakes. */
-function stubKit(opts: { send?: () => Promise<{ success: boolean; hash?: string; error?: string }> } = {}) {
+function stubKit(opts: { send?: () => Promise<{ success: boolean; hash?: string; error?: string; errorCode?: string }> } = {}) {
   const events: string[] = [];
   const kit = {
     contractId: undefined as string | undefined,
@@ -176,6 +179,7 @@ function stubDeps(kit: WalletKit, events: string[] = []): WalletDeps {
   return {
     kit: () => kit,
     webauthnSupported: () => true,
+    relayConfigured: vi.fn(async () => true),
     buildTransaction: vi.fn(),
     signChallenge: vi.fn(async () => ({ id: "cred-1" })),
     registerPasskey: vi.fn(async () => {
@@ -186,6 +190,51 @@ function stubDeps(kit: WalletKit, events: string[] = []): WalletDeps {
     }),
   };
 }
+
+describe("wallet: a server without the fee relay (no CHANNELS_API_KEY)", () => {
+  it("create and sign-in say transactions are off, without ever asking for a passkey", async () => {
+    const { wallet, webAuthn, deps } = setup({ relay: async () => false });
+    await expect(wallet.create()).resolves.toEqual({ ok: false, error: RELAY_OFF });
+    await expect(wallet.connect()).resolves.toEqual({ ok: false, error: RELAY_OFF });
+    expect(deps.relayConfigured).toHaveBeenCalledTimes(2);
+    expect(webAuthn.startRegistration).not.toHaveBeenCalled();
+    expect(webAuthn.startAuthentication).not.toHaveBeenCalled();
+    expect(wallet.get()).toEqual({ state: { status: "off" }, error: RELAY_OFF });
+  });
+
+  it("no wallet is created either", async () => {
+    const { kit } = stubKit();
+    const deps = { ...stubDeps(kit), relayConfigured: vi.fn(async () => false) };
+    const wallet = createWalletController(deps);
+    await expect(wallet.create("Alice")).resolves.toEqual({ ok: false, error: RELAY_OFF });
+    expect(kit.createWallet).not.toHaveBeenCalled();
+    expect(kit.relayer!.send).not.toHaveBeenCalled();
+  });
+
+  it("goes ahead when the check itself fails (the relay reports its own error then)", async () => {
+    const { wallet, webAuthn } = setup({ relay: () => Promise.reject(new TypeError("Failed to fetch")) });
+    await expect(wallet.create()).resolves.toEqual({ ok: false, error: "Cancelled." });
+    expect(webAuthn.startRegistration).toHaveBeenCalledTimes(1);
+  });
+
+  it("restoring a stored session does not need the relay check", async () => {
+    const { wallet, deps } = setup({ relay: async () => false });
+    await expect(wallet.restore()).resolves.toEqual({ ok: true });
+    expect(deps.relayConfigured).not.toHaveBeenCalled();
+  });
+
+  it("a deploy the relay refuses as unconfigured says so, not 'try again'", async () => {
+    const { kit } = stubKit({
+      send: async () => ({
+        success: false,
+        error: "The fee relay is not configured on this server (CHANNELS_API_KEY is not set)",
+        errorCode: "RELAY_NOT_CONFIGURED",
+      }),
+    });
+    const wallet = createWalletController(stubDeps(kit));
+    await expect(wallet.create()).resolves.toEqual({ ok: false, error: RELAY_OFF });
+  });
+});
 
 describe("wallet: the account", () => {
   const calls = createCalls(CONTRACTS, "CDW5MWWFQCJ22QLCSHRYL4QDEAFEMOOKEPYO6BMYHS33BDIYIOJFBQ3Z");
