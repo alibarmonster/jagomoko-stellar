@@ -3,9 +3,8 @@
 import * as React from "react";
 import { ArrowLeftRight, RefreshCw } from "lucide-react";
 import { CONTRACTS, POOL_LIVE } from "@/lib/chain/config";
-import { createCalls } from "@/lib/chain/calls";
-import { poolAbi } from "@/lib/chain/abis";
-import { browserPublicClient } from "@/lib/chain/browser";
+import { Address, xdr } from "@stellar/stellar-sdk";
+import { readContract } from "@/lib/chain/reads";
 import { SAMPLE_DATA } from "@/lib/config";
 import { formatUsd, type Usd } from "@/lib/utils/money";
 import { viewTx } from "@/lib/chain/explorer";
@@ -19,8 +18,6 @@ import { useToast } from "@/components/ui/toast";
 import { useSession } from "@/components/session";
 import { useWeb3 } from "@/components/experience";
 import { legNames, PoolMixBar, useChainRun, usePool } from "@/components/app/pool-card";
-
-const calls = createCalls(CONTRACTS);
 
 /** What pressing Apply would do, in words, next to the slider (plain words in web2). */
 function mixPreview(pool: PoolSnapshot, target: number, web3: boolean): string {
@@ -45,11 +42,9 @@ function useIsCurator(address: string | null) {
   React.useEffect(() => {
     if (!POOL_LIVE || !address) return setCurator(false);
     let live = true;
-    const client = browserPublicClient();
     void (async () => {
       try {
-        const role = await client.readContract({ address: CONTRACTS.pool, abi: poolAbi, functionName: "CURATOR" });
-        const has = await client.readContract({ address: CONTRACTS.pool, abi: poolAbi, functionName: "hasRole", args: [role, address as `0x${string}`] });
+        const has = await readContract<boolean>(CONTRACTS.pool, "has_role", [xdr.ScVal.scvSymbol("CURATOR"), new Address(address).toScVal()]);
         if (live) setCurator(has);
       } catch {
         if (live) setCurator(false);
@@ -94,7 +89,9 @@ export function StudioPool() {
 
   function apply() {
     return applying.run(async () => {
-      const r = await runChain(calls.setPoolMix(target));
+      // setting the mix and applying it are two calls on Soroban (one invocation per transaction)
+      const set = await runChain((calls) => calls.setPoolMix(target));
+      const r = set.ok ? await runChain((calls) => calls.rebalancePool()) : set;
       if (!r.ok) return push({ tone: "danger", title: "Couldn't change the mix", description: r.error });
       setLstBps(null);
       push({
@@ -108,7 +105,7 @@ export function StudioPool() {
 
   function rebalance() {
     return rebalancing.run(async () => {
-      const r = await runChain(calls.rebalancePool());
+      const r = await runChain((calls) => calls.rebalancePool());
       if (!r.ok) return push({ tone: "danger", title: "Couldn't rebalance", description: r.error });
       push({ tone: "success", title: "Pool rebalanced", action: viewTx(r.tx) });
     });

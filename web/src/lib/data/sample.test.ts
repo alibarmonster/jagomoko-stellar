@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { levelForXp } from "../domain/xp";
+import { StrKey } from "@stellar/stellar-sdk";
 import { buildSampleWorld, sampleAddress } from "./sample";
 
 describe("sample world", () => {
@@ -10,7 +11,7 @@ describe("sample world", () => {
   });
 
   it("addresses look like addresses and are stable", () => {
-    expect(sampleAddress("alice")).toMatch(/^0x[0-9a-f]{40}$/);
+    expect(StrKey.isValidEd25519PublicKey(sampleAddress("alice"))).toBe(true);
     expect(sampleAddress("alice")).toBe(sampleAddress("alice"));
     expect(sampleAddress("alice")).not.toBe(sampleAddress("bob"));
   });

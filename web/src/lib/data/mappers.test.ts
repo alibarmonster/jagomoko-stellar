@@ -216,21 +216,6 @@ describe("mapActivity", () => {
     expect(mapActivity({ id: "5-6", actor: "0x1", kind: "Tip", amount: "1", refId: "9", text: "", timestamp: "1" }, new Map()).actorName).toBeUndefined();
   });
 
-  it("names a tip from another chain by its wallet, unless it is anonymous", () => {
-    const wallet = "0x3f2a00000000000000000000000000000000beef";
-    const a = mapActivity({ id: "5-7", creator_id: "1", actor: wallet, kind: "Tip", amount: "1", refId: "9", text: "", via: 40161, timestamp: "1" }, new Map());
-    expect(a).toMatchObject({ actorName: "0x3f2a…beef", via: 40161 });
-    const anon = mapActivity({ id: "5-8", creator_id: "1", actor: wallet, kind: "Tip", amount: "1", refId: "9", text: "", via: 40161, anonymous: true, timestamp: "1" }, new Map());
-    expect(anon).toMatchObject({ actorName: "Anonymous", actor: "", via: 40161 });
-  });
-
-  it("names the wallet behind a tip from another chain that bounced", () => {
-    const wallet = `0x9b1e${"0".repeat(32)}07aa`;
-    const text = "sent a tip from another chain that could not reach this guild, so it went back to them";
-    const a = mapActivity({ id: "5-9", creator_id: "1", actor: wallet, kind: "TipBounced", amount: "5000000", refId: "0xab", text, via: 40161, timestamp: "1" }, new Map());
-    expect(a).toMatchObject({ kind: "TipBounced", actorName: "0x9b1e…07aa", text, via: 40161 });
-  });
-
   it("quotes the winning side of a battle, so a side called No does not read as no winner", () => {
     const row = { id: "5-10", creator_id: "1", actor: "0x1", kind: "BattleResolved" as const, amount: "50000000", refId: "2", timestamp: "1" };
     expect(mapActivity({ ...row, text: "No wins!" }, new Map()).text).toBe('"No" won the battle');

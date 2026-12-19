@@ -3,13 +3,11 @@
 import * as React from "react";
 import { cn } from "@/lib/utils/cn";
 import { formatUsd } from "@/lib/utils/money";
-import { EXPLORER, explorerTx, sourceByEid } from "@/lib/chain/config";
+import { EXPLORER, explorerTx } from "@/lib/chain/config";
 import type { Activity, ActivityKind } from "@/lib/data/types";
-import { forExperience } from "@/lib/experience";
 import { Avatar } from "@/components/ui/avatar";
 import { ExplorerLink } from "@/components/ui/explorer-link";
 import { RelativeTime } from "@/components/ui/relative-time";
-import { useExperience } from "@/components/experience";
 
 /**
  * Rows whose sentence starts with whoever did it. The indexer leaves names out ("backed “Speedrun”"):
@@ -17,7 +15,6 @@ import { useExperience } from "@/components/experience";
  */
 const ACTOR_LED: ReadonlySet<ActivityKind> = new Set<ActivityKind>([
   "CharacterMinted",
-  "TipBounced",
   "QuestBacked",
   "BattleJoined",
   "ProposalVoted",
@@ -33,9 +30,7 @@ const NO_AMOUNT: ReadonlySet<ActivityKind> = new Set<ActivityKind>(["ProposalCre
  * One line of the live feed. The sentence comes from the indexer already
  * sanitized and is rendered strictly as text — never as HTML.
  */
-export function ActivityRow({ item: raw, className }: { item: Activity; className?: string }) {
-  // web2 shows no chains and no wallet addresses (lib/experience.ts)
-  const item = forExperience(raw, useExperience());
+export function ActivityRow({ item, className }: { item: Activity; className?: string }) {
   const name = item.actorName ?? "A viewer";
   const isTip = item.kind === "Tip";
   // rows indexed before names moved off chain still start with the name
@@ -69,7 +64,6 @@ export function ActivityRow({ item: raw, className }: { item: Activity; classNam
         {isTip && item.text ? <p className="mt-0.5 line-clamp-2 text-sm text-subtle">&ldquo;{item.text}&rdquo;</p> : null}
         <p className="mt-0.5 flex items-center gap-2 font-mono text-2xs text-subtle">
           {item.actorLevel ? <span className="tnum">Lv.{item.actorLevel}</span> : null}
-          {item.via !== undefined ? <span>via {sourceByEid(item.via)?.short ?? "another chain"}</span> : null}
           <RelativeTime at={item.timestamp} />
           {/* an anonymous tip's transaction would show who sent it */}
           {item.txHash && !item.anonymous ? (

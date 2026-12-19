@@ -1,4 +1,4 @@
-import { getAddress, isAddress, isHex, type Address, type Hex } from "viem";
+import { isStellarAddress } from "../chain/address";
 import { checkName, nameKey, PROFILE_MESSAGE_TTL_MS, profileMessage } from "../profile/name";
 import { bearerToken, readBody } from "./jsonrpc";
 import type { ProfileStore } from "./profiles";
@@ -6,16 +6,16 @@ import type { RateLimiter } from "./ratelimit";
 
 /**
  * /api/profile: a signed-in viewer reads or sets their character's name, which is kept off chain
- * (see lib/profile/name.ts). Setting it takes both the Privy session and a signature from the smart
+ * (see lib/profile/name.ts). Setting it takes both a signed-in session and a signature from the smart
  * account, so only the account itself can name itself. There is deliberately no lookup by address:
  * nobody can paste an account from the explorer and get its name back from here.
  */
 
 export interface ProfileDeps {
-  /** Verifies a Privy access token and returns who it belongs to. Throws if the token is not valid. */
+  /** Verifies a session token and returns who it belongs to. Throws if the token is not valid. */
   verifyToken(token: string): Promise<{ userId: string }>;
-  /** True if `signature` is `address`'s signature of `message` (smart accounts too: ERC-1271/6492). */
-  verifySignature(address: Address, message: string, signature: Hex): Promise<boolean>;
+  /** True if `signature` is `address`'s signature of `message`. */
+  verifySignature(address: string, message: string, signature: string): Promise<boolean>;
   /** True if a guild already goes by this handle key; false when that cannot be checked. */
   isGuildHandle(key: string): Promise<boolean>;
   store: ProfileStore;
@@ -23,7 +23,8 @@ export interface ProfileDeps {
   writes: RateLimiter;
   /** reads, per user */
   reads: RateLimiter;
-  chainId: number;
+  /** the network passphrase, part of the signed message */
+  network: string;
   now?: () => number;
 }
 
@@ -78,18 +79,18 @@ export async function handleProfilePost(request: Request, deps: ProfileDeps): Pr
     return problem(400, "Send an address, a name, a time and a signature.");
   }
   const { address, name, issuedAt, signature } = body;
-  if (typeof address !== "string" || !isAddress(address, { strict: false })) return problem(400, "That is not an account address.");
+  if (typeof address !== "string" || !isStellarAddress(address)) return problem(400, "That is not an account address.");
   if (typeof name !== "string" || name.length > 256) return problem(400, "Give your character a name.");
   if (typeof issuedAt !== "number" || !Number.isSafeInteger(issuedAt)) return problem(400, "That request has no time on it.");
-  if (typeof signature !== "string" || !isHex(signature) || signature.length > 8_000) return problem(400, "That request is not signed.");
+  if (typeof signature !== "string" || signature.length === 0 || signature.length > 8_000) return problem(400, "That request is not signed.");
 
   const checked = checkName(name);
   if (!checked.ok) return problem(400, checked.error);
   const now = (deps.now ?? Date.now)();
   if (issuedAt > now + 60_000 || now - issuedAt > PROFILE_MESSAGE_TTL_MS) return problem(400, "That request expired. Try again.");
 
-  const account = getAddress(address);
-  const message = profileMessage({ address: account, name: checked.name, userId: who.userId, chainId: deps.chainId, issuedAt });
+  const account = address;
+  const message = profileMessage({ address: account, name: checked.name, userId: who.userId, network: deps.network, issuedAt });
   let valid: boolean;
   try {
     valid = await deps.verifySignature(account, message, signature);

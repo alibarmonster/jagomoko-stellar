@@ -1,4 +1,4 @@
-import { getAddress, isAddress } from "viem";
+import { isStellarAddress } from "../chain/address";
 import { SAMPLE_DATA } from "../config";
 import { getClips, getWorld } from "../data";
 import { EMPTY_MINE } from "../data/mine";
@@ -53,15 +53,15 @@ export async function handleClips(request: Request, limiter: RateLimiter): Promi
   }
 }
 
-/** GET /api/mine?address=0x... : everything one account has done, as the indexer sees it. */
+/** GET /api/mine?address=C... : everything one account has done, as the indexer sees it. */
 export async function handleMine(request: Request, limiter: RateLimiter): Promise<Response> {
   const slow = limited(request, limiter);
   if (slow) return slow;
   const address = new URL(request.url).searchParams.get("address") ?? "";
-  if (!isAddress(address, { strict: false })) return problem(400, "That is not an account address.");
+  if (!isStellarAddress(address)) return problem(400, "That is not an account address.");
   if (SAMPLE_DATA || !indexerConfigured()) return json(toWire(EMPTY_MINE)); // nothing indexed to read
   try {
-    return json(toWire(await fetchMine(getAddress(address))));
+    return json(toWire(await fetchMine(address)));
   } catch {
     return problem(503, "The live data is not reachable right now.");
   }

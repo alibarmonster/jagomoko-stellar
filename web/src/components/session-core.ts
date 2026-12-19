@@ -11,7 +11,7 @@ import type { MyGuild } from "@/lib/data/mine";
 /**
  * The shape every screen depends on. Two providers fill it:
  *  - session-sample.tsx: everything lives in this browser (localStorage), for exploring the product
- *  - session-chain.tsx:  real email sign-in (Privy) and real transactions on Monad testnet
+ *  - session-chain.tsx:  real transactions on Stellar testnet
  * Screens do not know which one they are talking to.
  */
 
@@ -114,7 +114,7 @@ export interface SessionActions {
   verifyCode: (code: string) => Async<Result>;
   /** Back to the email step (a typo in the address). */
   clearPendingEmail: () => void;
-  /** The name is kept off chain (lib/profile/name.ts); only a stand-in like "Knight-7f3a" is minted. */
+  /** The name is kept off chain (lib/profile/name.ts); only a stand-in like "Knight-b4z3" is minted. */
   createCharacter: (role: Role, name: string) => Async<Result>;
   /** Changes the character's name. Names are kept off chain, so this costs no transaction. */
   renameCharacter: (name: string) => Async<Result>;

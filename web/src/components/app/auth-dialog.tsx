@@ -24,7 +24,7 @@ const switchLink = "rounded-xs font-medium text-ink underline decoration-line-st
  * Two front doors that can switch between each other:
  *  - "create": Create your character, a wide split popup with the steps on the left and art on the right;
  *  - "signin": Sign in, a small card (email and code, no steps) that takes you to the creator studio.
- * A sheet on phones, a dialog from md up. No Privy screen: the forms use its headless email login.
+ * A sheet on phones, a dialog from md up.
  */
 export function AuthDialogHost({ children }: { children: React.ReactNode }) {
   const [open, setOpen] = React.useState(false);

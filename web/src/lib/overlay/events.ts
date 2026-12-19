@@ -1,7 +1,5 @@
 import { formatUsd, type Usd } from "../utils/money";
-import { sourceByEid } from "../chain/config";
 import type { Activity } from "../data/types";
-import { forExperience } from "../experience";
 import type { TestKind } from "./test-alerts";
 import type { AlertEvent, OutcomeEvent } from "../../components/overlay/overlay-stage";
 
@@ -37,12 +35,8 @@ export function alertTier(amount: Usd): AlertTier {
 /** How long each alert stays up. The party gets a few more seconds to land. */
 export const ALERT_HOLD_MS: Record<AlertTier, number> = { peek: 6_000, cheer: 6_000, party: 9_000 };
 
-/**
- * What the overlay knows: who the guild's Jago is, so their alerts wear the crown, and whether the
- * streamer runs it in web3 (the OBS URL's ?mode=web3), which names the chain a tip came from. In
- * web2, the default, a tip from another chain reads like any tip (lib/experience.ts).
- */
-export type OverlayContext = { jago?: string; web3?: boolean };
+/** What the overlay knows: who the guild's Jago is, so their alerts wear the crown. */
+export type OverlayContext = { jago?: string };
 
 function alert(a: Activity, text: string, tier: AlertTier, ctx: OverlayContext, extra: Pick<AlertEvent, "lead" | "message" | "sound"> = {}): OverlayEvent {
   const anonymous = a.anonymous === true;
@@ -63,13 +57,10 @@ function alert(a: Activity, text: string, tier: AlertTier, ctx: OverlayContext, 
 }
 
 /** Turns one indexed activity into something worth showing on stream, or null when it is not. */
-export function overlayEvent(raw: Activity, ctx: OverlayContext = {}): OverlayEvent | null {
-  const a = forExperience(raw, ctx.web3 ? "web3" : "web2");
+export function overlayEvent(a: Activity, ctx: OverlayContext = {}): OverlayEvent | null {
   switch (a.kind) {
     case "Tip":
       return alert(a, `tipped ${formatUsd(a.amount)}`, alertTier(a.amount), ctx, {
-        // paid on another chain and carried over by LayerZero
-        lead: a.via === undefined ? undefined : `From ${sourceByEid(a.via)?.short ?? "another chain"} · via LayerZero`,
         // what the tipper wrote, already cleaned by the indexer
         message: a.text || undefined,
         // every tip (a test one too) rings on stream
@@ -118,8 +109,6 @@ export function testOverlayEvent(kind: TestKind, id: string, ctx: OverlayContext
       return make(sample({ kind: "Tip", actorName: "Anonymous", actorRole: undefined, actorLevel: undefined, anonymous: true }));
     case "party":
       return make(sample({ kind: "Tip", amount: 25n * USD }));
-    case "crosschain":
-      return make(sample({ kind: "Tip", actorName: "0x3f2a…91c4", actorRole: undefined, actorLevel: undefined, via: 40161, amount: 10n * USD, text: "gg from Sepolia" }));
     case "quest":
       return make(sample({ kind: "QuestBacked", amount: 10n * USD }));
     case "battle":

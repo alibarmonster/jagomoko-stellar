@@ -1,6 +1,5 @@
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
-import { getAddress, isAddress } from "viem";
 import { EMPTY_NAME_BOOK, nameKey, type NameBook } from "../profile/name";
 import { kv, kvConfigured } from "./kv";
 
@@ -13,10 +12,10 @@ import { kv, kvConfigured } from "./kv";
  */
 
 export interface Profile {
-  /** checksummed smart-account address */
+  /** the smart account's address (C…), in its canonical upper case */
   address: string;
   name: string;
-  /** the Privy user who set it */
+  /** the signed-in user who set it */
   userId: string;
   /** when the signed change was issued (ms); every change must be newer than the last */
   updatedAt: number;
@@ -32,13 +31,14 @@ export interface ProfileStore {
 
 type StoreFile = { version: 1; profiles: Profile[] };
 
-const checksum = (address: string) => (isAddress(address, { strict: false }) ? getAddress(address) : address);
+/** Stellar addresses are upper case; a lower-cased copy (as some screens compare them) still finds its name. */
+const canonical = (address: string) => address.toUpperCase();
 
 export class FileProfileStore implements ProfileStore {
   private loading: Promise<void> | null = null;
   private readonly byAddress = new Map<string, Profile>();
   private readonly holders = new Map<string, string>(); // name key -> address
-  private readonly users = new Map<string, string>(); // Privy user -> address
+  private readonly users = new Map<string, string>(); // signed-in user -> address
   private queue: Promise<unknown> = Promise.resolve();
 
   constructor(private readonly path: string) {}
@@ -46,7 +46,7 @@ export class FileProfileStore implements ProfileStore {
   async book(): Promise<NameBook> {
     await this.load();
     return {
-      nameOf: (address) => this.byAddress.get(checksum(address))?.name,
+      nameOf: (address) => this.byAddress.get(canonical(address))?.name,
       holderOf: (key) => this.holders.get(key),
     };
   }
@@ -62,7 +62,7 @@ export class FileProfileStore implements ProfileStore {
     // one change at a time, so two people can never take the same name at once
     const run = this.queue.then(async (): Promise<ClaimResult> => {
       await this.load();
-      const next = { ...profile, address: getAddress(profile.address) };
+      const next = { ...profile, address: canonical(profile.address) };
       const before = this.byAddress.get(next.address);
       if (before && next.updatedAt <= before.updatedAt) return { ok: false, reason: "stale" };
       const holder = this.holders.get(nameKey(next.name));
@@ -149,9 +149,9 @@ export class RedisProfileStore implements ProfileStore {
 
   async book(): Promise<NameBook> {
     const profiles = await this.all();
-    const byAddress = new Map(profiles.map((p) => [checksum(p.address), p]));
-    const holders = new Map(profiles.map((p) => [nameKey(p.name), checksum(p.address)]));
-    return { nameOf: (address) => byAddress.get(checksum(address))?.name, holderOf: (key) => holders.get(key) };
+    const byAddress = new Map(profiles.map((p) => [canonical(p.address), p]));
+    const holders = new Map(profiles.map((p) => [nameKey(p.name), canonical(p.address)]));
+    return { nameOf: (address) => byAddress.get(canonical(address))?.name, holderOf: (key) => holders.get(key) };
   }
 
   async byUser(userId: string): Promise<Profile | null> {
@@ -159,13 +159,13 @@ export class RedisProfileStore implements ProfileStore {
   }
 
   async claim(profile: Profile): Promise<ClaimResult> {
-    const next = { ...profile, address: getAddress(profile.address) };
+    const next = { ...profile, address: canonical(profile.address) };
     const profiles = await this.all();
-    const before = profiles.find((p) => checksum(p.address) === next.address);
+    const before = profiles.find((p) => canonical(p.address) === next.address);
     if (before && next.updatedAt <= before.updatedAt) return { ok: false, reason: "stale" };
     const holder = profiles.find((p) => nameKey(p.name) === nameKey(next.name));
-    if (holder && checksum(holder.address) !== next.address) return { ok: false, reason: "taken" };
-    const data: StoreFile = { version: 1, profiles: [...profiles.filter((p) => checksum(p.address) !== next.address), next] };
+    if (holder && canonical(holder.address) !== next.address) return { ok: false, reason: "taken" };
+    const data: StoreFile = { version: 1, profiles: [...profiles.filter((p) => canonical(p.address) !== next.address), next] };
     await kv(["SET", this.key, JSON.stringify(data)]);
     return { ok: true };
   }

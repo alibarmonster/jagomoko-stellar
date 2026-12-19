@@ -139,8 +139,6 @@ export type ActivityKind =
   | "CreatorJoined"
   | "CharacterMinted"
   | "Tip"
-  /** a tip from another chain that could not be credited (sent back on Monad, or held back over the limit) */
-  | "TipBounced"
   | "QuestCreated"
   | "QuestBacked"
   | "QuestProposed"
@@ -184,8 +182,6 @@ export interface Activity {
   txHash?: string;
   /** a tip whose sender chose to hide their name: shown as "Anonymous", never by account */
   anonymous?: boolean;
-  /** a tip paid on another chain and delivered by LayerZero: that chain's endpoint id (40161 = Sepolia) */
-  via?: number;
 }
 
 export interface ProtocolStats {

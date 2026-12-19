@@ -1,14 +1,14 @@
 "use client";
 
 /**
- * Chain session: real email sign-in (Privy) and real transactions on Monad testnet.
+ * Chain session: real transactions on Stellar testnet.
  *
- * - Sign-in is our own email and code form on Privy's headless email login (useLoginWithEmail), so
- *   no Privy screen ever shows. Privy creates an embedded wallet; that wallet owns a smart account; gas
- *   for everything below is sponsored (see lib/aa and /api/aa). No wallet screens, no fees.
+ * - Sign-in is being moved to passkeys: the wallet (lib/wallet) is a passkey smart account whose fees a
+ *   relayer pays. Until it lands the wallet is always off, so the sign-in form says so and every action
+ *   asks the viewer to sign in.
  * - Balance, character, XP, jury status and the guild you own are READ from the chain, so they are always true.
  *   The character's name is the exception: it is kept off chain (lib/profile/name.ts), so the chain
- *   only holds a stand-in like "Knight-7f3a" and the real name comes from /api/profile.
+ *   only holds a stand-in like "Knight-b4z3" and the real name comes from /api/profile.
  * - What you did (quests backed, picks, votes, claims, tips, XP history) comes from the indexer, so it
  *   is the same on every device. After a move, the session waits for the indexer to reach that block
  *   before re-reading. When the screens show the sample world instead (NEXT_PUBLIC_SAMPLE_DATA=true),
@@ -16,8 +16,6 @@
  */
 
 import * as React from "react";
-import { Captcha, PrivyProvider, useLoginWithEmail, usePrivy, type PrivyClientConfig } from "@privy-io/react-auth";
-import { isAddress, type Hash } from "viem";
 import { SAMPLE_DATA } from "@/lib/config";
 import { fetchMineClient, waitForIndexer } from "@/lib/data/client";
 import type { Mine } from "@/lib/data/mine";
@@ -29,11 +27,12 @@ import { validateHandle } from "@/lib/domain/handle";
 import { tipMemo } from "@/lib/domain/tip-memo";
 import { votingWeight } from "@/lib/domain/xp";
 import { load, save } from "@/lib/utils/persist";
-import { createCalls, toId, type Call } from "@/lib/chain/calls";
-import { CHAIN_ID, CLIPS_LIVE, CONTRACTS, DEPLOYED, monadTestnet } from "@/lib/chain/config";
+import { isStellarAddress } from "@/lib/chain/address";
+import { createCalls, toId, type Call, type CallBuilders } from "@/lib/chain/calls";
+import { CLIPS_LIVE, CONTRACTS, DEPLOYED, NETWORK_PASSPHRASE } from "@/lib/chain/config";
 import { friendlyError } from "@/lib/chain/errors";
 import { readViewer, type ViewerChainState } from "@/lib/chain/reads";
-import { useSmartAccount } from "@/lib/aa/use-smart-account";
+import { useSmartAccount } from "@/lib/wallet/use-smart-account";
 import { DATA_CHANGED_EVENT } from "./app/auto-refresh";
 import {
   deriveApi,
@@ -50,22 +49,11 @@ import {
   type State,
 } from "./session-core";
 
-const calls = createCalls(CONTRACTS);
+/** What the sign-in form says until the passkey wallet lands. */
+const SIGN_IN_OFF = "Sign-in is being switched to passkeys. Try again soon.";
 
-const PRIVY_CONFIG: PrivyClientConfig = {
-  loginMethods: ["email"],
-  defaultChain: monadTestnet,
-  supportedChains: [monadTestnet],
-  // the embedded wallet is created silently and never shows a prompt: the viewer only ever sees the game
-  embeddedWallets: { ethereum: { createOnLogin: "all-users" }, showWalletUIs: false },
-  // the sign-in form is our own (headless); this only themes a Privy screen if one ever shows
-  appearance: {
-    theme: "light",
-    accentColor: "#5b43e8",
-    landingHeader: "Sign in to jagomoko",
-    loginMessage: "No app, no wallet. Just your email.",
-  },
-};
+/** The sign-in session's token for /api/profile. Sign-in is off until the passkey wallet lands, so there is none. */
+const accessToken = async (): Promise<string | null> => null;
 
 const OK = { ok: true, value: undefined } as const;
 const fail = (error: string): { ok: false; error: string } => ({ ok: false, error });
@@ -94,28 +82,8 @@ const EMPTY_MIRROR: Mirror = {
 
 const mirrorKey = (userId: string) => `jagomoko.chain-mirror.v1.${userId}`;
 
-/** The session needs a Privy app id. Say so plainly instead of crashing. */
-function SetupNotice() {
-  return (
-    <main className="container-page py-24">
-      <p className="font-mono text-xs text-subtle">Chain mode</p>
-      <h1 className="mt-2 text-xl font-semibold text-ink">Sign-in isn&rsquo;t set up yet</h1>
-      <p className="mt-2 max-w-prose text-sm text-muted">
-        Add <code className="font-mono">NEXT_PUBLIC_PRIVY_APP_ID</code> to <code className="font-mono">web/.env</code> and restart the dev server, or set{" "}
-        <code className="font-mono">NEXT_PUBLIC_CHAIN_MODE=false</code> to explore with sample data.
-      </p>
-    </main>
-  );
-}
-
 export default function ChainSession({ children }: { children: React.ReactNode }) {
-  const appId = process.env.NEXT_PUBLIC_PRIVY_APP_ID;
-  if (!appId) return <SetupNotice />;
-  return (
-    <PrivyProvider appId={appId} config={PRIVY_CONFIG}>
-      <ChainSessionInner>{children}</ChainSessionInner>
-    </PrivyProvider>
-  );
+  return <ChainSessionInner>{children}</ChainSessionInner>;
 }
 
 /** `name` is the one kept off chain; without it the character shows its on-chain stand-in. */
@@ -123,12 +91,12 @@ const toCharacter = (data: ViewerChainState | null, since: number | null, name?:
   data?.character ? { ...data.character, name: name ?? data.character.name, since: since ?? Date.now() } : null;
 
 function ChainSessionInner({ children }: { children: React.ReactNode }) {
-  const privy = usePrivy();
-  const emailLogin = useLoginWithEmail();
   const account = useSmartAccount();
 
-  const userId = privy.user?.id ?? null;
   const address = account.state.status === "ready" ? account.state.account.address : null;
+  // the account is the identity: the local mirror and the profile are keyed by it
+  const userId = address;
+  const authenticated = account.state.status !== "off";
 
   const [mirror, setMirror] = React.useState<Mirror>(EMPTY_MIRROR);
   const [chain, setChain] = React.useState<{ loaded: boolean; data: ViewerChainState | null }>({ loaded: false, data: null });
@@ -136,32 +104,10 @@ function ChainSessionInner({ children }: { children: React.ReactNode }) {
   const [mine, setMine] = React.useState<Mine | null>(null);
   // the character's name, kept off chain
   const [profileName, setProfileName] = React.useState<string | null>(null);
-  // where the sign-in code went, while the viewer types it in
-  const [pendingEmail, setPendingEmail] = React.useState<string | null>(null);
 
   // the actions below are created once and read the latest values through refs
-  const latest = React.useRef({
-    mirror,
-    chain: chain.data,
-    mine,
-    address,
-    userId,
-    emailLogin,
-    authenticated: privy.authenticated,
-    logout: privy.logout,
-    getAccessToken: privy.getAccessToken,
-  });
-  latest.current = {
-    mirror,
-    chain: chain.data,
-    mine,
-    address,
-    userId,
-    emailLogin,
-    authenticated: privy.authenticated,
-    logout: privy.logout,
-    getAccessToken: privy.getAccessToken,
-  };
+  const latest = React.useRef({ mirror, chain: chain.data, mine, address, userId });
+  latest.current = { mirror, chain: chain.data, mine, address, userId };
 
   // ---- the local mirror, per account ------------------------------------------------------------
   React.useEffect(() => {
@@ -224,9 +170,9 @@ function ChainSessionInner({ children }: { children: React.ReactNode }) {
       return;
     }
     let cancelled = false;
-    void latest.current.getAccessToken().then(async (token) => {
+    void accessToken().then(async (token) => {
       const saved = token ? await fetchMyName(token) : null;
-      if (!cancelled && saved && saved.address.toLowerCase() === address.toLowerCase()) setProfileName(saved.name);
+      if (!cancelled && saved && saved.address === address) setProfileName(saved.name);
     });
     return () => {
       cancelled = true;
@@ -241,7 +187,7 @@ function ChainSessionInner({ children }: { children: React.ReactNode }) {
   // ---- actions ------------------------------------------------------------------------------------
   const whenReady = account.whenReady;
 
-  /** Sends one sponsored batch. Never throws: a problem becomes a plain sentence. */
+  /** Sends one invocation, fees paid by the relayer. Never throws: a problem becomes a plain sentence. */
   const send = React.useCallback(
     async (list: Call[]): Promise<Result<SentTx>> => {
       if (!DEPLOYED) return fail("This isn't switched on yet.");
@@ -253,6 +199,22 @@ function ChainSessionInner({ children }: { children: React.ReactNode }) {
       }
     },
     [whenReady],
+  );
+
+  /** `send` for a call built for the viewer's own account (every call names who is acting). */
+  const sendAs = React.useCallback(
+    async (build: (calls: CallBuilders) => Call[]): Promise<Result<SentTx>> => {
+      if (!DEPLOYED) return fail("This isn't switched on yet.");
+      let list: Call[];
+      try {
+        const viewer = await whenReady();
+        list = build(createCalls(CONTRACTS, viewer.address));
+      } catch (error) {
+        return fail(friendlyError(error));
+      }
+      return send(list);
+    },
+    [whenReady, send],
   );
 
   const actions = React.useMemo<SessionActions>(() => {
@@ -304,8 +266,8 @@ function ChainSessionInner({ children }: { children: React.ReactNode }) {
       try {
         const viewer = await whenReady();
         const issuedAt = Date.now();
-        const signature = await viewer.signMessage(profileMessage({ address: viewer.address, name: checked.name, userId, chainId: CHAIN_ID, issuedAt }));
-        const token = await latest.current.getAccessToken();
+        const signature = await viewer.signMessage(profileMessage({ address: viewer.address, name: checked.name, userId, network: NETWORK_PASSPHRASE, issuedAt }));
+        const token = await accessToken();
         if (!token) return fail("Sign in again.");
         const saved = await saveMyName(token, { address: viewer.address, name: checked.name, issuedAt, signature });
         if (!saved.ok) return saved;
@@ -317,38 +279,17 @@ function ChainSessionInner({ children }: { children: React.ReactNode }) {
     }
 
     return {
-      // Privy's headless email login. The code step shows as soon as the address is accepted, not
-      // when Privy's promise settles: its login flow starts before the email goes out, so the code
-      // works either way, and a slow answer can't leave the screen stuck on the email step.
+      // email sign-in is gone; the passkey wallet replaces it
       async requestCode(rawEmail) {
-        const email = parseEmail(rawEmail);
-        if (!email) return fail("Enter a valid email address.");
-        if (latest.current.authenticated) return OK;
-        setPendingEmail(email);
-        try {
-          await latest.current.emailLogin.sendCode({ email });
-          return OK;
-        } catch (error) {
-          setPendingEmail(null);
-          return fail(friendlyError(error));
-        }
+        if (!parseEmail(rawEmail)) return fail("Enter a valid email address.");
+        return fail(SIGN_IN_OFF);
       },
 
-      async verifyCode(raw) {
-        const code = raw.trim();
-        if (!/^\d{6}$/.test(code)) return fail("Enter the 6-digit code.");
-        try {
-          await latest.current.emailLogin.loginWithCode({ code });
-        } catch (error) {
-          return fail(friendlyError(error));
-        }
-        setPendingEmail(null);
-        return OK;
+      async verifyCode() {
+        return fail(SIGN_IN_OFF);
       },
 
-      clearPendingEmail() {
-        setPendingEmail(null);
-      },
+      clearPendingEmail() {},
 
       async openRealm(rawHandle, split) {
         const checked = validateHandle(rawHandle);
@@ -358,7 +299,7 @@ function ChainSessionInner({ children }: { children: React.ReactNode }) {
         if (total !== 10_000 || split.treasuryBps + split.communityBps < 200) {
           return fail("The split has to add up to 100%, with at least 2% for the community.");
         }
-        const sent = await send(calls.registerCreator(checked.handle, split));
+        const sent = await sendAs((calls) => calls.registerCreator(checked.handle, split));
         if (!sent.ok) return sent;
         await settle(true, sent.value.blockNumber);
         return sentOk(sent.value, undefined);
@@ -371,7 +312,7 @@ function ChainSessionInner({ children }: { children: React.ReactNode }) {
         if (!named.ok) return named;
         const address = latest.current.address;
         if (!address) return fail("Your account is still starting. Try again in a moment.");
-        const sent = await send(calls.mintCharacter(role, standIn(role, address)));
+        const sent = await sendAs((calls) => calls.mintCharacter(role, standIn(role, address)));
         if (!sent.ok) return sent;
         await settle(true, sent.value.blockNumber);
         commitMirror((m) => ({ ...m, since: Date.now() }));
@@ -388,7 +329,7 @@ function ChainSessionInner({ children }: { children: React.ReactNode }) {
       },
 
       async claimPracticeGold() {
-        const sent = await send(calls.faucet());
+        const sent = await sendAs((calls) => calls.faucet());
         if (!sent.ok) return sent;
         await settle(true, sent.value.blockNumber);
         return sentOk(sent.value, PRACTICE_GOLD);
@@ -402,7 +343,7 @@ function ChainSessionInner({ children }: { children: React.ReactNode }) {
         const short = needMoney(balance(), amount);
         if (short) return fail(short);
         const cleaned = cleanText(memo, LIMITS.memo).value;
-        const sent = await send(calls.tip(realm, amount, tipMemo(cleaned, opts?.anonymous === true)));
+        const sent = await sendAs((calls) => calls.tip(realm, amount, tipMemo(cleaned, opts?.anonymous === true)));
         if (!sent.ok) return sent;
         const reward = await settle(true, sent.value.blockNumber);
         commitMirror((m) => ({ ...log("Tip", reward.xp)(m), tips: [{ amount, memo: cleaned, at: Date.now() }, ...m.tips].slice(0, 40) }));
@@ -416,7 +357,7 @@ function ChainSessionInner({ children }: { children: React.ReactNode }) {
         if (id === null) return fail("We couldn't find that quest.");
         const short = needMoney(balance(), amount);
         if (short) return fail(short);
-        const sent = await send(calls.backQuest(id, amount));
+        const sent = await sendAs((calls) => calls.backQuest(id, amount));
         if (!sent.ok) return sent;
         const reward = await settle(true, sent.value.blockNumber);
         commitMirror((m) => ({ ...log("Backed a quest", reward.xp)(m), backed: { ...m.backed, [questId]: (m.backed[questId] ?? 0n) + amount } }));
@@ -432,7 +373,7 @@ function ChainSessionInner({ children }: { children: React.ReactNode }) {
           const short = needMoney(balance(), amount);
           if (short) return fail(short);
         }
-        const sent = await send(calls.joinBattle(id, side, amount, pointsMode));
+        const sent = await sendAs((calls) => calls.joinBattle(id, side, amount, pointsMode));
         if (!sent.ok) return sent;
         const reward = await settle(true, sent.value.blockNumber);
         commitMirror((m) => {
@@ -450,7 +391,7 @@ function ChainSessionInner({ children }: { children: React.ReactNode }) {
         if (missing) return fail(missing);
         const id = toId(caseId);
         if (id === null) return fail("We couldn't find that case.");
-        const sent = await send(calls.voteJury(id, vote));
+        const sent = await sendAs((calls) => calls.voteJury(id, vote));
         if (!sent.ok) return sent;
         await settle(false, sent.value.blockNumber);
         commitMirror((m) => ({ ...m, jury: { ...m.jury, [caseId]: vote } }));
@@ -464,7 +405,7 @@ function ChainSessionInner({ children }: { children: React.ReactNode }) {
         if (id === null) return fail("We couldn't find that proposal.");
         // the contract weighs the vote by the XP held before it (the vote's own XP comes after)
         const weight = votingWeight(latest.current.chain?.character?.xp ?? 0n);
-        const sent = await send(calls.voteProposal(id, support));
+        const sent = await sendAs((calls) => calls.voteProposal(id, support));
         if (!sent.ok) return sent;
         const reward = await settle(true, sent.value.blockNumber);
         commitMirror((m) => ({
@@ -479,7 +420,7 @@ function ChainSessionInner({ children }: { children: React.ReactNode }) {
         const missing = needCharacter();
         if (missing) return fail(missing);
         const wasEnlisted = latest.current.chain?.enlisted ?? false;
-        const sent = await send(wasEnlisted ? calls.leaveJury() : calls.enlist());
+        const sent = await sendAs((calls) => (wasEnlisted ? calls.leaveJury() : calls.enlist()));
         if (!sent.ok) return sent;
         await settle(true, sent.value.blockNumber);
         return sentOk(sent.value, latest.current.chain?.enlisted ?? !wasEnlisted);
@@ -491,10 +432,10 @@ function ChainSessionInner({ children }: { children: React.ReactNode }) {
         const realm = toId(creatorId);
         if (realm === null) return fail("We couldn't find that guild.");
         if (amount <= 0n) return fail("Enter an amount greater than zero.");
-        if (!isAddress(recipient.id, { strict: false })) return fail("Choose who gets the money.");
+        if (!isStellarAddress(recipient.id)) return fail("Choose who gets the money.");
         const description = cleanText(rawDescription, LIMITS.description, { multiline: true }).value;
         if (description.length < 10) return fail("Tell the community what the money is for (at least a sentence).");
-        const sent = await send(calls.proposeSpend(realm, recipient.id, amount, description));
+        const sent = await sendAs((calls) => calls.proposeSpend(realm, recipient.id, amount, description));
         if (!sent.ok) return sent;
         const reward = await settle(true, sent.value.blockNumber);
         commitMirror((m) => ({
@@ -515,7 +456,7 @@ function ChainSessionInner({ children }: { children: React.ReactNode }) {
         if (!Number.isInteger(bps) || bps < 0 || bps > 5_000) return fail("Pick a share between 0% and 50%.");
         const description = cleanText(rawDescription, LIMITS.description, { multiline: true }).value;
         if (description.length < 10) return fail("Tell the community why (at least a sentence).");
-        const sent = await send(calls.proposeAllocation(realm, bps, description));
+        const sent = await sendAs((calls) => calls.proposeAllocation(realm, bps, description));
         if (!sent.ok) return sent;
         const reward = await settle(true, sent.value.blockNumber);
         commitMirror((m) => log("Proposed putting the treasury to work", reward.xp)(m));
@@ -526,7 +467,7 @@ function ChainSessionInner({ children }: { children: React.ReactNode }) {
         if (latest.current.mirror.claimed[key] || latest.current.mine?.claimed[key]) return OK;
         const id = toId(key.slice(1));
         if (id === null || (key[0] !== "q" && key[0] !== "b")) return fail("We couldn't find that.");
-        const sent = await send(key[0] === "q" ? calls.claimQuest(id) : calls.claimBattle(id));
+        const sent = await sendAs((calls) => (key[0] === "q" ? calls.claimQuest(id) : calls.claimBattle(id)));
         if (!sent.ok) return sent;
         await settle(true, sent.value.blockNumber);
         commitMirror((m) => ({ ...m, claimed: { ...m.claimed, [key]: true } }));
@@ -536,7 +477,7 @@ function ChainSessionInner({ children }: { children: React.ReactNode }) {
       async executeProposal(proposalId) {
         const id = toId(proposalId);
         if (id === null) return fail("We couldn't find that proposal.");
-        const sent = await send(calls.executeProposal(id));
+        const sent = await sendAs((calls) => calls.executeProposal(id));
         if (!sent.ok) return sent;
         await settle(false, sent.value.blockNumber);
         return sentOk(sent.value, undefined);
@@ -545,7 +486,7 @@ function ChainSessionInner({ children }: { children: React.ReactNode }) {
       async resolveJuryCase(caseId) {
         const id = toId(caseId);
         if (id === null) return fail("We couldn't find that case.");
-        const sent = await send(calls.resolveJuryCase(id));
+        const sent = await sendAs((calls) => calls.resolveJuryCase(id));
         if (!sent.ok) return sent;
         await settle(false, sent.value.blockNumber);
         return sentOk(sent.value, undefined);
@@ -561,7 +502,7 @@ function ChainSessionInner({ children }: { children: React.ReactNode }) {
         const id = toId(bountyId);
         if (id === null) return fail("We couldn't find that bounty.");
         // the cleaned link goes on chain: no tracking junk in the public record
-        const sent = await send(calls.submitClip(id, link.url));
+        const sent = await sendAs((calls) => calls.submitClip(id, link.url));
         if (!sent.ok) return sent;
         const reward = await settle(true, sent.value.blockNumber);
         commitMirror(log("Sent a clip", reward.xp));
@@ -574,7 +515,7 @@ function ChainSessionInner({ children }: { children: React.ReactNode }) {
         if (missing) return fail(missing);
         const id = toId(clipId);
         if (id === null) return fail("We couldn't find that clip.");
-        const sent = await send(calls.voteClip(id));
+        const sent = await sendAs((calls) => calls.voteClip(id));
         if (!sent.ok) return sent;
         const reward = await settle(true, sent.value.blockNumber);
         commitMirror(log("Voted on a clip", reward.xp));
@@ -585,7 +526,7 @@ function ChainSessionInner({ children }: { children: React.ReactNode }) {
         if (!CLIPS_LIVE) return fail("Clip bounties aren't switched on yet.");
         const id = toId(bountyId);
         if (id === null) return fail("We couldn't find that bounty.");
-        const sent = await send(calls.finalizeBounty(id));
+        const sent = await sendAs((calls) => calls.finalizeBounty(id));
         if (!sent.ok) return sent;
         await settle(false, sent.value.blockNumber);
         return sentOk(sent.value, undefined);
@@ -594,7 +535,7 @@ function ChainSessionInner({ children }: { children: React.ReactNode }) {
       async dispute(questId) {
         const id = toId(questId);
         if (id === null) return fail("We couldn't find that quest.");
-        const sent = await send(calls.disputeQuest(id));
+        const sent = await sendAs((calls) => calls.disputeQuest(id));
         if (!sent.ok) return sent;
         await settle(false, sent.value.blockNumber);
         commitMirror((m) => ({ ...m, disputes: { ...m.disputes, [questId]: true } }));
@@ -607,17 +548,12 @@ function ChainSessionInner({ children }: { children: React.ReactNode }) {
       },
 
       async signOut() {
-        try {
-          await latest.current.logout();
-        } finally {
-          setChain({ loaded: false, data: null });
-          setMirror(EMPTY_MIRROR);
-          setProfileName(null);
-          setPendingEmail(null);
-        }
+        setChain({ loaded: false, data: null });
+        setMirror(EMPTY_MIRROR);
+        setProfileName(null);
       },
     };
-  }, [send, refresh, commitMirror, whenReady]);
+  }, [sendAs, refresh, commitMirror, whenReady]);
 
   // ---- the value screens read -----------------------------------------------------------------------
   const state = React.useMemo<State>(
@@ -642,30 +578,24 @@ function ChainSessionInner({ children }: { children: React.ReactNode }) {
             proposals: [],
           }
         : {}),
-      status: privy.authenticated ? "authenticated" : "anonymous",
-      email: privy.user?.email?.address ?? null,
-      pendingEmail: privy.authenticated ? null : pendingEmail,
+      status: authenticated ? "authenticated" : "anonymous",
+      email: null,
+      pendingEmail: null,
       character: toCharacter(chain.data, mirror.since, profileName),
       balance: chain.data?.balance ?? 0n,
       enlisted: chain.data?.enlisted ?? false,
       realm: chain.data?.realm ? { creatorId: chain.data.realm.creatorId.toString(), handle: chain.data.realm.handle } : null,
     }),
-    [mirror, mine, privy.authenticated, privy.user?.email?.address, pendingEmail, chain.data, profileName],
+    [mirror, mine, authenticated, chain.data, profileName],
   );
 
-  // ready = Privy has restored the session and, if signed in, the first read finished (or the account failed to start)
-  const ready = privy.ready && (!privy.authenticated || chain.loaded || account.state.status === "error" || !DEPLOYED);
+  // ready = signed out, or the first read finished (or the account failed to start)
+  const ready = !authenticated || chain.loaded || account.state.status === "error" || !DEPLOYED;
 
   const value = React.useMemo<SessionApi>(
     () => deriveApi({ mode: "chain", ready, state, address, refresh, send, actions }),
     [ready, state, address, refresh, send, actions],
   );
 
-  return (
-    <SessionContext.Provider value={value}>
-      {children}
-      {/* Privy's invisible bot check for the headless email form; renders nothing when it is off */}
-      {privy.ready && !privy.authenticated ? <Captcha /> : null}
-    </SessionContext.Provider>
-  );
+  return <SessionContext.Provider value={value}>{children}</SessionContext.Provider>;
 }

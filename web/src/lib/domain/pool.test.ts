@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { getAddress, type Address } from "viem";
+import { scValToNative, StrKey, type xdr } from "@stellar/stellar-sdk";
 import type { Contracts } from "../chain/config";
-import { blendedAprBps, formatApr, formatPrice8, investedBps, mixMove, mixOf, needsRebalance, poolTotal, readPool, type PoolSnapshot } from "./pool";
+import { blendedAprBps, formatApr, formatPrice8, investedBps, mixMove, mixOf, needsRebalance, poolTotal, readPool, type ContractReader, type PoolSnapshot } from "./pool";
 
 const USD = 1_000_000n;
 const base: PoolSnapshot = {
@@ -51,29 +51,42 @@ describe("the pool's numbers", () => {
 });
 
 describe("readPool", () => {
-  const addr = (n: number): Address => getAddress(`0x${n.toString(16).padStart(40, "0")}`);
-  const C = { pool: addr(11), lst: addr(13), swap: addr(14), yieldVault: addr(2), vault: addr(5) } as Contracts;
+  const cid = (n: number) => StrKey.encodeContract(Buffer.alloc(32, n));
+  const C = { pool: cid(14), lstLeg: cid(13), yieldVault: cid(12), vault: cid(3), usd: cid(9) } as Contracts;
+  const name: Record<string, string> = { [C.pool]: "pool", [C.lstLeg]: "lstLeg", [C.yieldVault]: "yieldVault", [C.vault]: "vault" };
+  const answers: Record<string, unknown> = {
+    "pool.lst_bps": 3_000,
+    "pool.parked": false,
+    "pool.idle_assets": 0n,
+    "pool.stable_value": 70n * USD,
+    "pool.lst_value": 30n * USD,
+    "yieldVault.apr_bps": 800,
+    "lstLeg.apr_bps": 1_000,
+    "lstLeg.instant_fee_bps": 20,
+    "lstLeg.unbonding_period": 600n,
+    "vault.buckets": { creator: 1n, treasury: 60n * USD, community: 2n },
+    "vault.invested_value": 40n * USD,
+    "vault.treasury_target_bps": 4_000,
+  };
 
-  it("reads the pool and the guild's treasury in two multicalls", async () => {
-    const calls: { address: string; functionName: string; args?: readonly unknown[] }[][] = [];
-    const answers = [
-      [3_000, false, 0n, 70n * USD, 30n * USD, 800n, 1_000n, 20n, 600n, 5_000_000n, 10n],
-      [60n * USD, 40n * USD, 4_000],
-    ];
-    const client = {
-      multicall: async ({ contracts }: { contracts: readonly { address: string; functionName: string; args?: readonly unknown[] }[] }) => {
-        calls.push([...contracts]);
-        return answers[calls.length - 1];
-      },
-    };
-    const r = await readPool(client as never, C, 1n);
-    expect(r.pool).toEqual(base);
+  it("reads the pool, its legs and the guild's USDC treasury", async () => {
+    const seen: { key: string; args: unknown[] }[] = [];
+    const read = (async (contract: string, method: string, args: xdr.ScVal[]) => {
+      const key = `${name[contract]}.${method}`;
+      seen.push({ key, args: args.map((a) => scValToNative(a) as unknown) });
+      if (!(key in answers)) throw new Error(`unexpected ${key}`);
+      return answers[key];
+    }) as ContractReader;
+
+    const r = await readPool(C, 1n, read);
+    // no swap on the Soroban leg: no price, no swap fee
+    expect(r.pool).toEqual({ ...base, monPrice: 0n, swapFeeBps: 0 });
     expect(r.treasury).toEqual({ liquid: 60n * USD, invested: 40n * USD, targetBps: 4_000 });
-    expect(calls[0]!.map((c) => c.functionName)).toContain("lstValue");
-    expect(calls[1]!.every((c) => c.address === C.vault && c.args?.[0] === 1n)).toBe(true);
+    expect(seen.find((s) => s.key === "vault.buckets")!.args).toEqual([1n, C.usd]);
+    expect(seen.filter((s) => s.key.startsWith("vault.")).every((s) => s.args[0] === 1n)).toBe(true);
 
-    calls.length = 0;
-    expect((await readPool(client as never, C)).treasury).toBeNull();
-    expect(calls).toHaveLength(1);
+    seen.length = 0;
+    expect((await readPool(C, undefined, read)).treasury).toBeNull();
+    expect(seen.some((s) => s.key.startsWith("vault."))).toBe(false);
   });
 });

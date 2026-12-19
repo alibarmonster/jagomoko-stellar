@@ -1,11 +1,11 @@
-import type { PublicClient } from "viem";
-import { lstAbi, poolAbi, swapAbi, vaultAbi, yieldVaultAbi } from "../chain/abis";
+import { Address, nativeToScVal, type xdr } from "@stellar/stellar-sdk";
 import type { Contracts } from "../chain/config";
+import { readContract } from "../chain/reads";
 
 /**
  * The Community Pool (contract v2): where guild treasuries earn yield. A guild votes how much of its
  * treasury goes in (Allocate, up to 50%); jagomoko's curator splits the pool between token staking
- * (an ERC-4626 vault over mUSD) and liquid staking (mUSD swapped to mMON and staked as stMON).
+ * (a share vault over mUSDC) and liquid staking (a mock leg that earns a staking rate on mUSDC).
  * Everything here is read live from the chain; the index only records money going in and out.
  */
 
@@ -94,29 +94,26 @@ export function investedBps(t: TreasuryPool): number {
   return total === 0n ? 0 : Number((t.invested * BPS) / total);
 }
 
-/** Reads the pool (and one guild's treasury) in a single multicall. */
+/** A contract read (lib/chain/reads), swappable in tests. */
+export type ContractReader = <T>(contract: string, method: string, args: xdr.ScVal[]) => Promise<T>;
+
+/** Reads the pool (and one guild's treasury) live, one simulated read per number, all at once. */
 export async function readPool(
-  client: Pick<PublicClient, "multicall">,
   c: Contracts,
   creatorId?: bigint,
+  read: ContractReader = readContract,
 ): Promise<{ pool: PoolSnapshot; treasury: TreasuryPool | null }> {
-  const base = [
-    { address: c.pool, abi: poolAbi, functionName: "lstBps" },
-    { address: c.pool, abi: poolAbi, functionName: "parked" },
-    { address: c.pool, abi: poolAbi, functionName: "idleAssets" },
-    { address: c.pool, abi: poolAbi, functionName: "stableValue" },
-    { address: c.pool, abi: poolAbi, functionName: "lstValue" },
-    { address: c.yieldVault, abi: yieldVaultAbi, functionName: "aprBps" },
-    { address: c.lst, abi: lstAbi, functionName: "aprBps" },
-    { address: c.lst, abi: lstAbi, functionName: "instantFeeBps" },
-    { address: c.lst, abi: lstAbi, functionName: "unbondingPeriod" },
-    { address: c.swap, abi: swapAbi, functionName: "price" },
-    { address: c.swap, abi: swapAbi, functionName: "feeBps" },
-  ] as const;
-  const [lstBps, parked, idle, stable, lst, stableApr, lstApr, instantFee, unbonding, price, swapFee] = await client.multicall({
-    contracts: base,
-    allowFailure: false,
-  });
+  const [lstBps, parked, idle, stable, lst, stableApr, lstApr, instantFee, unbonding] = await Promise.all([
+    read<number>(c.pool, "lst_bps", []),
+    read<boolean>(c.pool, "parked", []),
+    read<bigint>(c.pool, "idle_assets", []),
+    read<bigint>(c.pool, "stable_value", []),
+    read<bigint>(c.pool, "lst_value", []),
+    read<number>(c.yieldVault, "apr_bps", []),
+    read<number>(c.lstLeg, "apr_bps", []),
+    read<number>(c.lstLeg, "instant_fee_bps", []),
+    read<bigint>(c.lstLeg, "unbonding_period", []),
+  ]);
   const pool: PoolSnapshot = {
     lstBps: Number(lstBps),
     parked,
@@ -125,22 +122,21 @@ export async function readPool(
     lst,
     stableAprBps: Number(stableApr),
     lstAprBps: Number(lstApr),
-    monPrice: price,
-    swapFeeBps: Number(swapFee),
+    // the Soroban liquid staking leg is mUSDC earning a staking rate: there is no swap, so no price or swap fee
+    monPrice: 0n,
+    swapFeeBps: 0,
     instantFeeBps: Number(instantFee),
     unbondingSeconds: Number(unbonding),
   };
   if (creatorId === undefined) return { pool, treasury: null };
 
-  const [liquid, invested, targetBps] = await client.multicall({
-    contracts: [
-      { address: c.vault, abi: vaultAbi, functionName: "treasuryBalance", args: [creatorId] },
-      { address: c.vault, abi: vaultAbi, functionName: "investedValue", args: [creatorId] },
-      { address: c.vault, abi: vaultAbi, functionName: "treasuryTargetBps", args: [creatorId] },
-    ] as const,
-    allowFailure: false,
-  });
-  return { pool, treasury: { liquid, invested, targetBps: Number(targetBps) } };
+  const id = nativeToScVal(creatorId, { type: "u64" });
+  const [buckets, invested, targetBps] = await Promise.all([
+    read<{ treasury: bigint }>(c.vault, "buckets", [id, new Address(c.usd).toScVal()]),
+    read<bigint>(c.vault, "invested_value", [id]),
+    read<number>(c.vault, "treasury_target_bps", [id]),
+  ]);
+  return { pool, treasury: { liquid: buckets.treasury, invested, targetBps: Number(targetBps) } };
 }
 
 /**

@@ -1,194 +1,274 @@
 import { describe, expect, it } from "vitest";
-import { decodeFunctionData, getAddress, zeroAddress, type Address } from "viem";
-import { battleAbi, characterAbi, clipsAbi, faucetAbi, juryAbi, poolAbi, questAbi, registryAbi, treasuryAbi, usdAbi, vaultAbi } from "./abis";
+import { scValToNative, StrKey, type xdr } from "@stellar/stellar-sdk";
 import { createCalls, toId, type Call } from "./calls";
-import { parseContracts, type Contracts } from "./config";
+import { liveFlags, parseContracts, type Contracts } from "./config";
 import { usd } from "../utils/money";
 
-const addr = (n: number): Address => getAddress(`0x${n.toString(16).padStart(40, "0")}`);
+/** A valid contract id (C…) per number, and a viewer account (G…). */
+const cid = (n: number) => StrKey.encodeContract(Buffer.alloc(32, n));
+const VIEWER = StrKey.encodeEd25519PublicKey(Buffer.alloc(32, 200));
+const OTHER = StrKey.encodeEd25519PublicKey(Buffer.alloc(32, 201));
+
 const C: Contracts = {
-  usd: addr(1),
-  yieldVault: addr(2),
-  registry: addr(3),
-  character: addr(4),
-  vault: addr(5),
-  jury: addr(6),
-  quests: addr(7),
-  battles: addr(8),
-  treasury: addr(9),
-  clips: addr(10),
-  pool: addr(11),
-  lstLeg: addr(12),
-  lst: addr(13),
-  swap: addr(14),
-  tipReceiver: addr(15),
-  practiceFaucet: addr(16),
+  registry: cid(1),
+  character: cid(2),
+  vault: cid(3),
+  jury: cid(4),
+  quests: cid(5),
+  battles: cid(6),
+  treasury: cid(7),
+  clips: cid(8),
+  usd: cid(9),
+  xlm: cid(10),
+  practiceFaucet: cid(11),
+  yieldVault: cid(12),
+  lstLeg: cid(13),
+  pool: cid(14),
+  reflector: cid(15),
 };
-const calls = createCalls(C);
+const calls = createCalls(C, VIEWER);
 const USD = 1_000_000n;
 
-const decoded = <T extends readonly unknown[]>(call: Call, abi: T) => decodeFunctionData({ abi: abi as never, data: call.data }) as {
-  functionName: string;
-  args: readonly unknown[];
-};
+/** The single call a builder returns, decoded back to plain values (what decodeFunctionData did for the EVM). */
+function only(list: Call[]) {
+  expect(list).toHaveLength(1);
+  const call = list[0]!;
+  return { contract: call.contract, method: call.method, args: call.args.map((a) => scValToNative(a) as unknown), types: call.args.map(typeOf) };
+}
+const typeOf = (v: xdr.ScVal) => v.type.replace(/^scv/, "").toLowerCase();
 
-describe("money actions batch an exact-amount approve with the action", () => {
-  it("tip = approve(vault, amount) + deposit(creator, amount, memo)", () => {
-    const [approve, deposit] = calls.tip(1n, usd(5), "gg");
-    expect(approve!.to).toBe(C.usd);
-    expect(decoded(approve!, usdAbi)).toEqual({ functionName: "approve", args: [C.vault, 5n * USD] });
-    expect(deposit!.to).toBe(C.vault);
-    expect(decoded(deposit!, vaultAbi)).toEqual({ functionName: "deposit", args: [1n, 5n * USD, "gg"] });
+describe("every action is one invocation, viewer first (no approve)", () => {
+  it("tip_is_single_invocation_with_viewer_first", () => {
+    const tip = only(calls.tip(1n, usd(5), "gg"));
+    expect(tip).toEqual({
+      contract: C.vault,
+      method: "deposit",
+      args: [VIEWER, 1n, 5n * USD, "gg"],
+      types: ["address", "u64", "i128", "string"],
+    });
   });
 
-  it("backing a quest approves the escrow, not the vault", () => {
-    const [approve, back] = calls.backQuest(7n, usd(10));
-    expect(decoded(approve!, usdAbi).args).toEqual([C.quests, 10n * USD]);
-    expect(back!.to).toBe(C.quests);
-    expect(decoded(back!, questAbi)).toEqual({ functionName: "back", args: [7n, 10n * USD] });
+  it("tipXlm_targets_vault_tip_xlm", () => {
+    const tip = only(calls.tipXlm(2n, 125_000_000n, "from XLM"));
+    expect(tip).toEqual({
+      contract: C.vault,
+      method: "tip_xlm",
+      args: [VIEWER, 2n, 125_000_000n, "from XLM"],
+      types: ["address", "u64", "i128", "string"],
+    });
   });
 
-  it("joining a battle with money approves and stakes the same amount", () => {
-    const list = calls.joinBattle(3n, 1, usd(2.5), false);
-    expect(list).toHaveLength(2);
-    expect(decoded(list[0]!, usdAbi).args).toEqual([C.battles, 2_500_000n]);
-    expect(decoded(list[1]!, battleAbi)).toEqual({ functionName: "join", args: [3n, 1, 2_500_000n] });
+  it("backing a quest goes to the escrow, which pulls the money itself", () => {
+    expect(only(calls.backQuest(7n, usd(10)))).toMatchObject({ contract: C.quests, method: "back", args: [VIEWER, 7n, 10n * USD], types: ["address", "u64", "i128"] });
   });
 
-  it("points mode is one free call: no approve, and the amount is forced to zero", () => {
-    const list = calls.joinBattle(3n, 0, usd(99), true);
-    expect(list).toHaveLength(1);
-    expect(list[0]!.to).toBe(C.battles);
-    expect(decoded(list[0]!, battleAbi)).toEqual({ functionName: "join", args: [3n, 0, 0n] });
+  it("joining a battle with money stakes the amount, the side as a u32", () => {
+    expect(only(calls.joinBattle(3n, 1, usd(2.5), false))).toMatchObject({
+      contract: C.battles,
+      method: "join",
+      args: [VIEWER, 3n, 1, 2_500_000n],
+      types: ["address", "u64", "u32", "i128"],
+    });
   });
 
-  it("no call ever carries native value", () => {
-    const all = [
-      ...calls.tip(1n, 1n, ""),
-      ...calls.backQuest(1n, 1n),
-      ...calls.joinBattle(1n, 0, 1n, false),
-      ...calls.faucet(),
-      ...calls.mintCharacter("Seer", "x"),
+  it("joinBattle_points_mode_amount_zero", () => {
+    expect(only(calls.joinBattle(3n, 0, usd(99), true))).toMatchObject({ contract: C.battles, method: "join", args: [VIEWER, 3n, 0, 0n] });
+  });
+
+  it("every builder returns exactly one call", () => {
+    const all: Call[][] = [
+      calls.faucet(),
+      calls.mintCharacter("Seer", "x"),
+      calls.tip(1n, 1n, ""),
+      calls.tipXlm(1n, 1n, ""),
+      calls.backQuest(1n, 1n),
+      calls.joinBattle(1n, 0, 1n, false),
+      calls.setPoolMix(1_000),
+      calls.createBounty(1n, "Best clip", usd(25), 1n, 2n),
+      calls.withdrawEarnings(1n, VIEWER),
+      calls.withdrawCreator(1n, C.xlm, VIEWER),
     ];
-    for (const c of all) expect(c.value ?? 0n).toBe(0n);
+    for (const list of all) expect(list).toHaveLength(1);
+  });
+
+  it("refuses a viewer that is not a Stellar address", () => {
+    expect(() => createCalls(C, "0x1234").tip(1n, 1n, "")).toThrow();
   });
 });
 
 describe("character, claims and disputes", () => {
-  it("maps each role to its contract enum index", () => {
-    const index = (role: "Knight" | "Seer" | "Judge" | "Bard") => decoded(calls.mintCharacter(role, "Ada")[0]!, characterAbi).args[0];
+  it("maps each role to its contract enum (u32)", () => {
+    const index = (role: "Knight" | "Seer" | "Judge" | "Bard") => only(calls.mintCharacter(role, "Ada")).args[1];
     expect([index("Knight"), index("Seer"), index("Judge"), index("Bard")]).toEqual([0, 1, 2, 3]);
   });
 
   it("mints on the character contract", () => {
-    const [mint] = calls.mintCharacter("Judge", "Ada");
-    expect(mint!.to).toBe(C.character);
-    expect(decoded(mint!, characterAbi)).toEqual({ functionName: "mint", args: [2, "Ada"] });
+    expect(only(calls.mintCharacter("Judge", "Ada"))).toEqual({ contract: C.character, method: "mint", args: [VIEWER, 2, "Ada"], types: ["address", "u32", "string"] });
   });
 
   it("claims go to the contract that holds the money", () => {
-    expect(calls.claimQuest(4n)[0]!.to).toBe(C.quests);
-    expect(decoded(calls.claimQuest(4n)[0]!, questAbi)).toEqual({ functionName: "claim", args: [4n] });
-    expect(calls.claimBattle(4n)[0]!.to).toBe(C.battles);
-    expect(decoded(calls.claimBattle(4n)[0]!, battleAbi)).toEqual({ functionName: "claim", args: [4n] });
+    expect(only(calls.claimQuest(4n))).toMatchObject({ contract: C.quests, method: "claim", args: [VIEWER, 4n] });
+    expect(only(calls.claimBattle(4n))).toMatchObject({ contract: C.battles, method: "claim", args: [VIEWER, 4n] });
   });
 
   it("disputes a quest", () => {
-    expect(decoded(calls.disputeQuest(2n)[0]!, questAbi)).toEqual({ functionName: "dispute", args: [2n] });
+    expect(only(calls.disputeQuest(2n))).toMatchObject({ contract: C.quests, method: "dispute", args: [VIEWER, 2n] });
   });
 
-  it("claims $100 from PracticeFaucet, or MockUSD's own $10 before it is deployed", () => {
-    const [claim] = calls.faucet();
-    expect(claim!.to).toBe(C.practiceFaucet);
-    expect(decoded(claim!, faucetAbi)).toEqual({ functionName: "claim", args: undefined });
-    const [old] = createCalls({ ...C, practiceFaucet: zeroAddress }).faucet();
-    expect(old!.to).toBe(C.usd);
-    expect(decoded(old!, usdAbi)).toEqual({ functionName: "faucet", args: undefined });
+  it("claims practice gold from PracticeFaucet, to the viewer", () => {
+    expect(only(calls.faucet())).toEqual({ contract: C.practiceFaucet, method: "claim", args: [VIEWER], types: ["address"] });
   });
 });
 
 describe("jury and treasury", () => {
   it("encodes jury votes as the Verdict enum (Yes = 1, No = 2)", () => {
-    expect(decoded(calls.voteJury(5n, "yes")[0]!, juryAbi).args).toEqual([5n, 1]);
-    expect(decoded(calls.voteJury(5n, "no")[0]!, juryAbi).args).toEqual([5n, 2]);
+    expect(only(calls.voteJury(5n, "yes"))).toMatchObject({ contract: C.jury, method: "vote", args: [VIEWER, 5n, 1], types: ["address", "u64", "u32"] });
+    expect(only(calls.voteJury(5n, "no")).args).toEqual([VIEWER, 5n, 2]);
   });
 
-  it("closes a jury case", () => {
-    const [call] = calls.resolveJuryCase(9n);
-    expect(call!.to).toBe(C.jury);
-    expect(decoded(call!, juryAbi)).toEqual({ functionName: "resolve", args: [9n] });
+  it("anyone closes a jury case: no account in the call", () => {
+    expect(only(calls.resolveJuryCase(9n))).toEqual({ contract: C.jury, method: "resolve", args: [9n], types: ["u64"] });
   });
 
   it("enlists and leaves", () => {
-    expect(decoded(calls.enlist()[0]!, juryAbi).functionName).toBe("enlist");
-    expect(decoded(calls.leaveJury()[0]!, juryAbi).functionName).toBe("leave");
+    expect(only(calls.enlist())).toMatchObject({ contract: C.jury, method: "enlist", args: [VIEWER] });
+    expect(only(calls.leaveJury())).toMatchObject({ contract: C.jury, method: "leave", args: [VIEWER] });
   });
 
-  it("votes, proposes a spend, and proposes an allocation on the treasury", () => {
-    expect(decoded(calls.voteProposal(3n, true)[0]!, treasuryAbi)).toEqual({ functionName: "vote", args: [3n, true] });
-    expect(decoded(calls.proposeSpend(1n, addr(42), usd(20), "Clip bounty")[0]!, treasuryAbi)).toEqual({
-      functionName: "propose",
-      args: [1n, addr(42), 20n * USD, "Clip bounty"],
+  it("votes, proposes a USDC spend, and proposes an allocation on the treasury", () => {
+    expect(only(calls.voteProposal(3n, true))).toEqual({ contract: C.treasury, method: "vote", args: [VIEWER, 3n, true], types: ["address", "u64", "bool"] });
+    expect(only(calls.proposeSpend(1n, OTHER, usd(20), "Clip bounty"))).toEqual({
+      contract: C.treasury,
+      method: "propose",
+      args: [VIEWER, 1n, C.usd, OTHER, 20n * USD, "Clip bounty"],
+      types: ["address", "u64", "address", "address", "i128", "string"],
     });
-    const alloc = calls.proposeAllocation(1n, 2_500, "Put a quarter to work")[0]!;
-    expect(alloc.to).toBe(C.treasury);
-    expect(decoded(alloc, treasuryAbi)).toEqual({ functionName: "proposeAllocation", args: [1n, 2_500, "Put a quarter to work"] });
+    expect(only(calls.proposeAllocation(1n, 2_500, "Put a quarter to work"))).toEqual({
+      contract: C.treasury,
+      method: "propose_allocation",
+      args: [VIEWER, 1n, 2_500, "Put a quarter to work"],
+      types: ["address", "u64", "u32", "string"],
+    });
   });
 
-  it("rebalancing goes to the vault", () => {
-    const [r] = calls.rebalanceTreasury(1n);
-    expect(r!.to).toBe(C.vault);
-    expect(decoded(r!, vaultAbi)).toEqual({ functionName: "rebalance", args: [1n] });
+  it("anyone executes a proposal or rebalances a treasury", () => {
+    expect(only(calls.executeProposal(3n))).toEqual({ contract: C.treasury, method: "execute", args: [3n], types: ["u64"] });
+    expect(only(calls.rebalanceTreasury(1n))).toEqual({ contract: C.vault, method: "rebalance", args: [1n], types: ["u64"] });
   });
 });
 
 describe("creator (streamer) calls", () => {
   const split = { creatorBps: 9_800, treasuryBps: 100, communityBps: 100 };
+  const splitStruct = { community_bps: 100, creator_bps: 9_800, treasury_bps: 100 };
 
-  it("opens a realm on the registry with the handle and split", () => {
-    const [call] = calls.registerCreator("karambol", split);
-    expect(call!.to).toBe(C.registry);
-    expect(decoded(call!, registryAbi)).toEqual({ functionName: "register", args: ["karambol", split] });
+  it("opens a realm with the handle and the split struct", () => {
+    expect(only(calls.registerCreator("karambol", split))).toEqual({
+      contract: C.registry,
+      method: "register",
+      args: [VIEWER, "karambol", splitStruct],
+      types: ["address", "string", "map"],
+    });
+  });
+
+  it("writes the split as a map with sorted symbol keys and u32 values", () => {
+    const value = calls.registerCreator("karambol", split)[0]!.args[2]!;
+    if (value.type !== "scvMap") throw new Error(`expected a map, got ${value.type}`);
+    const entries = value.map ?? [];
+    expect(entries.map((e) => (e.key.type === "scvSymbol" ? e.key.sym.toString() : e.key.type))).toEqual(["community_bps", "creator_bps", "treasury_bps"]);
+    expect(entries.map((e) => e.val.type)).toEqual(["scvU32", "scvU32", "scvU32"]);
   });
 
   it("queues and applies split changes, and manages moderators", () => {
-    expect(decoded(calls.queueSplit(2n, split)[0]!, registryAbi)).toEqual({ functionName: "queueSplit", args: [2n, split] });
-    expect(decoded(calls.applySplit(2n)[0]!, registryAbi)).toEqual({ functionName: "applySplit", args: [2n] });
-    expect(decoded(calls.setModerator(2n, addr(77), true)[0]!, registryAbi)).toEqual({ functionName: "setModerator", args: [2n, addr(77), true] });
+    expect(only(calls.queueSplit(2n, split))).toMatchObject({ contract: C.registry, method: "queue_split", args: [VIEWER, 2n, splitStruct] });
+    expect(only(calls.applySplit(2n))).toEqual({ contract: C.registry, method: "apply_split", args: [2n], types: ["u64"] });
+    expect(only(calls.setModerator(2n, OTHER, true))).toEqual({
+      contract: C.registry,
+      method: "set_moderator",
+      args: [VIEWER, 2n, OTHER, true],
+      types: ["address", "u64", "address", "bool"],
+    });
   });
 
-  it("creates quests and battles with unix deadlines", () => {
-    const quest = calls.createQuest(1n, "Beat the boss", 1_800_000_000n)[0]!;
-    expect(quest.to).toBe(C.quests);
-    expect(decoded(quest, questAbi)).toEqual({ functionName: "createQuest", args: [1n, "Beat the boss", 1_800_000_000n] });
-
-    const battle = calls.createBattle(1n, "Win this match?", "Win", "Lose", 1_800_000_300n, false)[0]!;
-    expect(battle.to).toBe(C.battles);
-    expect(decoded(battle, battleAbi)).toEqual({
-      functionName: "createBattle",
-      args: [1n, "Win this match?", "Win", "Lose", 1_800_000_300n, false],
+  it("creates quests and battles with unix deadlines (u64)", () => {
+    expect(only(calls.createQuest(1n, "Beat the boss", 1_800_000_000n))).toEqual({
+      contract: C.quests,
+      method: "create_quest",
+      args: [VIEWER, 1n, "Beat the boss", 1_800_000_000n],
+      types: ["address", "u64", "string", "u64"],
+    });
+    expect(only(calls.createBattle(1n, "Win this match?", "Win", "Lose", 1_800_000_300n, false))).toEqual({
+      contract: C.battles,
+      method: "create_battle",
+      args: [VIEWER, 1n, "Win this match?", "Win", "Lose", 1_800_000_300n, false],
+      types: ["address", "u64", "string", "string", "string", "u64", "bool"],
     });
   });
 
   it("reports and finalizes results on the contract that holds the market", () => {
-    const q = calls.proposeQuestOutcome(4n, true, "https://youtu.be/x?t=10")[0]!;
-    expect(q.to).toBe(C.quests);
-    expect(decoded(q, questAbi)).toEqual({ functionName: "proposeOutcome", args: [4n, true, "https://youtu.be/x?t=10"] });
-
-    const b = calls.proposeBattleOutcome(4n, false, "https://youtu.be/y")[0]!;
-    expect(b.to).toBe(C.battles);
-    expect(decoded(b, battleAbi)).toEqual({ functionName: "proposeOutcome", args: [4n, false, "https://youtu.be/y"] });
-
-    expect(calls.finalizeQuest(4n)[0]!.to).toBe(C.quests);
-    expect(decoded(calls.finalizeQuest(4n)[0]!, questAbi)).toEqual({ functionName: "finalize", args: [4n] });
-    expect(calls.finalizeBattle(4n)[0]!.to).toBe(C.battles);
-    expect(decoded(calls.finalizeBattle(4n)[0]!, battleAbi)).toEqual({ functionName: "finalize", args: [4n] });
+    expect(only(calls.proposeQuestOutcome(4n, true, "https://youtu.be/x?t=10"))).toMatchObject({
+      contract: C.quests,
+      method: "propose_outcome",
+      args: [VIEWER, 4n, true, "https://youtu.be/x?t=10"],
+    });
+    expect(only(calls.proposeBattleOutcome(4n, false, "https://youtu.be/y"))).toMatchObject({
+      contract: C.battles,
+      method: "propose_outcome",
+      args: [VIEWER, 4n, false, "https://youtu.be/y"],
+    });
+    expect(only(calls.finalizeQuest(4n))).toEqual({ contract: C.quests, method: "finalize", args: [4n], types: ["u64"] });
+    expect(only(calls.finalizeBattle(4n))).toEqual({ contract: C.battles, method: "finalize", args: [4n], types: ["u64"] });
   });
 
-  it("withdraws earnings from the vault to the given address", () => {
-    const [w] = calls.withdrawEarnings(1n, addr(55));
-    expect(w!.to).toBe(C.vault);
-    expect(decoded(w!, vaultAbi)).toEqual({ functionName: "withdrawCreator", args: [1n, addr(55)] });
+  it("withdraws USDC earnings, or any asset, from the vault to the given address", () => {
+    expect(only(calls.withdrawEarnings(1n, OTHER))).toEqual({
+      contract: C.vault,
+      method: "withdraw_creator",
+      args: [VIEWER, 1n, C.usd, OTHER],
+      types: ["address", "u64", "address", "address"],
+    });
+    expect(only(calls.withdrawCreator(1n, C.xlm, OTHER))).toMatchObject({ contract: C.vault, method: "withdraw_creator", args: [VIEWER, 1n, C.xlm, OTHER] });
+  });
+});
+
+describe("pool calls", () => {
+  it("anyone rebalances the pool: no arguments", () => {
+    expect(only(calls.rebalancePool())).toEqual({ contract: C.pool, method: "rebalance_mix", args: [], types: [] });
+  });
+
+  it("the curator sets the mix (rebalancing is its own call)", () => {
+    expect(only(calls.setPoolMix(3_000))).toEqual({ contract: C.pool, method: "set_mix", args: [VIEWER, 3_000], types: ["address", "u32"] });
+  });
+});
+
+describe("clip bounty calls", () => {
+  it("posts a bounty in one call, the reward pulled by the board itself", () => {
+    expect(only(calls.createBounty(1n, "Best clip", usd(25), 1_800_000_000n, 1_800_003_600n))).toEqual({
+      contract: C.clips,
+      method: "create_bounty",
+      args: [VIEWER, 1n, "Best clip", 25n * USD, 1_800_000_000n, 1_800_003_600n],
+      types: ["address", "u64", "string", "i128", "u64", "u64"],
+    });
+    expect(only(calls.createBounty(1n, "Community funded", 0n, 1n, 2n)).args[3]).toBe(0n);
+  });
+
+  it("asks the community through a USDC treasury payout to the clip board", () => {
+    expect(only(calls.askCommunity(1n, usd(20), "Clip bounty pool"))).toMatchObject({
+      contract: C.treasury,
+      method: "propose",
+      args: [VIEWER, 1n, C.usd, C.clips, 20n * USD, "Clip bounty pool"],
+    });
+  });
+
+  it("sends every other bounty action to the clip board", () => {
+    const cases: [Call[], string, unknown[]][] = [
+      [calls.fundBounty(2n, 7n), "fund_from_proposal", [VIEWER, 2n, 7n]],
+      [calls.returnPayout(7n), "return_proposal_funds", [VIEWER, 7n]],
+      [calls.submitClip(2n, "https://youtu.be/dQw4w9WgXcQ"), "submit_clip", [VIEWER, 2n, "https://youtu.be/dQw4w9WgXcQ"]],
+      [calls.voteClip(3n), "vote", [VIEWER, 3n]],
+      [calls.hideClip(3n, true), "hide", [VIEWER, 3n, true]],
+      [calls.finalizeBounty(2n), "finalize", [2n]],
+    ];
+    for (const [list, method, args] of cases) expect(only(list)).toMatchObject({ contract: C.clips, method, args });
   });
 });
 
@@ -202,95 +282,47 @@ describe("toId", () => {
 
 describe("parseContracts", () => {
   const good = {
-    MockUSD: addr(1),
-    MockYieldVault: addr(2),
-    CreatorRegistry: addr(3),
-    Character: addr(4),
-    SplitVault: addr(5),
-    Jury: addr(6),
-    QuestEscrow: addr(7),
-    PredictionBattle: addr(8),
-    CommunityTreasury: addr(9),
-    ClipBoard: addr(10),
-    CommunityPoolVault: addr(11),
-    LstStrategy: addr(12),
-    MockLST: addr(13),
-    MokoSwap: addr(14),
-    TipReceiver: addr(15),
-    PracticeFaucet: addr(16),
+    CreatorRegistry: cid(1),
+    Character: cid(2),
+    SplitVault: cid(3),
+    Jury: cid(4),
+    QuestEscrow: cid(5),
+    PredictionBattle: cid(6),
+    CommunityTreasury: cid(7),
+    ClipBoard: cid(8),
+    MockUSDC: cid(9),
+    XLM: cid(10),
+    PracticeFaucet: cid(11),
+    MockYieldVault: cid(12),
+    MockLstLeg: cid(13),
+    PoolVault: cid(14),
+    Reflector: cid(15),
   };
 
   it("maps deployment names to fields", () => {
     expect(parseContracts(good)).toEqual(C);
   });
 
-  it("rejects a missing or malformed address", () => {
+  it("rejects a missing or malformed contract id", () => {
     expect(() => parseContracts({ ...good, Jury: "0x123" })).toThrow(/Jury/);
+    expect(() => parseContracts({ ...good, Jury: VIEWER })).toThrow(/Jury/); // an account, not a contract
     const { SplitVault: _gone, ...rest } = good;
     expect(() => parseContracts(rest)).toThrow(/SplitVault/);
   });
 
-  it("loads a deployment from before ClipBoard, with clips switched off", () => {
-    const { ClipBoard: _later, ...before } = good;
-    expect(parseContracts(before).clips).toBe(zeroAddress);
+  it("parseContracts_missing_pool_disables_pool", () => {
+    const { PoolVault: _later, ...before } = good;
+    const parsed = parseContracts(before);
+    expect(parsed.pool).toBe("");
+    expect(liveFlags(parsed)).toEqual({ deployed: true, clipsLive: true, poolLive: false, faucetLive: true });
+    expect(liveFlags(parseContracts(good)).poolLive).toBe(true);
+  });
+
+  it("switches off clips and the faucet when they are missing, and rejects a malformed optional id", () => {
+    const { ClipBoard: _a, PracticeFaucet: _b, ...older } = good;
+    const parsed = parseContracts(older);
+    expect([parsed.clips, parsed.practiceFaucet]).toEqual(["", ""]);
+    expect(liveFlags(parsed)).toMatchObject({ clipsLive: false, faucetLive: false });
     expect(() => parseContracts({ ...good, ClipBoard: "0x123" })).toThrow(/ClipBoard/);
-  });
-
-  it("loads a deployment from before v2, with the pool and cross-chain tips switched off", () => {
-    const { CommunityPoolVault: _a, LstStrategy: _b, MockLST: _c, MokoSwap: _d, TipReceiver: _e, ...v1 } = good;
-    const parsed = parseContracts(v1);
-    for (const field of ["pool", "lstLeg", "lst", "swap", "tipReceiver"] as const) expect(parsed[field]).toBe(zeroAddress);
-    expect(() => parseContracts({ ...good, TipReceiver: "0x123" })).toThrow(/TipReceiver/);
-  });
-
-  it("loads a deployment from before the $100 faucet, with MockUSD's own faucet", () => {
-    const { PracticeFaucet: _later, ...before } = good;
-    expect(parseContracts(before).practiceFaucet).toBe(zeroAddress);
-  });
-});
-
-describe("pool calls", () => {
-  it("rebalancing the pool is one call anyone can make", () => {
-    const [r] = calls.rebalancePool();
-    expect(r!.to).toBe(C.pool);
-    expect(decoded(r!, poolAbi)).toEqual({ functionName: "rebalanceMix", args: undefined });
-  });
-
-  it("the curator sets the mix and applies it in one batch", () => {
-    const [set, apply] = calls.setPoolMix(3_000);
-    expect(decoded(set!, poolAbi)).toEqual({ functionName: "setMix", args: [3_000] });
-    expect(decoded(apply!, poolAbi).functionName).toBe("rebalanceMix");
-    expect([set!.to, apply!.to]).toEqual([C.pool, C.pool]);
-  });
-});
-
-describe("clip bounty calls", () => {
-  it("escrows a reward in the same batch as the bounty, and skips the approve for zero", () => {
-    const [approve, create] = calls.createBounty(1n, "Best clip", usd(25), 1_800_000_000n, 1_800_003_600n);
-    expect(decoded(approve!, usdAbi)).toEqual({ functionName: "approve", args: [C.clips, 25n * USD] });
-    expect(create!.to).toBe(C.clips);
-    expect(decoded(create!, clipsAbi)).toEqual({ functionName: "createBounty", args: [1n, "Best clip", 25n * USD, 1_800_000_000n, 1_800_003_600n] });
-    expect(calls.createBounty(1n, "Community funded", 0n, 1n, 2n)).toHaveLength(1);
-  });
-
-  it("asks the community through a treasury payout to the clip board", () => {
-    const [ask] = calls.askCommunity(1n, usd(20), "Clip bounty pool");
-    expect(ask!.to).toBe(C.treasury);
-    expect(decoded(ask!, treasuryAbi)).toEqual({ functionName: "propose", args: [1n, C.clips, 20n * USD, "Clip bounty pool"] });
-  });
-
-  it("sends every other bounty action to the clip board", () => {
-    const cases: [ReturnType<typeof calls.submitClip>, string, unknown[]][] = [
-      [calls.fundBounty(2n, 7n), "fundFromProposal", [2n, 7n]],
-      [calls.returnPayout(7n), "returnProposalFunds", [7n]],
-      [calls.submitClip(2n, "https://youtu.be/dQw4w9WgXcQ"), "submitClip", [2n, "https://youtu.be/dQw4w9WgXcQ"]],
-      [calls.voteClip(3n), "vote", [3n]],
-      [calls.hideClip(3n, true), "hide", [3n, true]],
-      [calls.finalizeBounty(2n), "finalize", [2n]],
-    ];
-    for (const [[call], functionName, args] of cases) {
-      expect(call!.to).toBe(C.clips);
-      expect(decoded(call!, clipsAbi)).toEqual({ functionName, args });
-    }
   });
 });

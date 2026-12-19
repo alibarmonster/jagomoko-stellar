@@ -1,15 +1,11 @@
-import { decodeErrorResult, type Abi } from "viem";
-import { battleAbi, characterAbi, clipsAbi, faucetAbi, juryAbi, questAbi, registryAbi, treasuryAbi, usdAbi, vaultAbi } from "./abis";
+import { CONTRACTS } from "./config";
+import { COMMON_ERRORS, CONTRACT_ERRORS, XLM_ERRORS, type ErrorContract } from "./spec";
 
 /**
- * Turns anything that can go wrong (a contract revert, a bundler or paymaster error, a dropped
- * connection) into one plain sentence. Viewers never see "revert", "gas", "nonce" or a hex string.
+ * Turns anything that can go wrong (a contract error, a cancelled passkey, a relayer problem, a dropped
+ * connection) into one plain sentence. Viewers never see "HostError", "Error(Contract, #14)", a contract
+ * id or a hash.
  */
-
-/** Every custom error any contract can throw, so a raw revert payload can be decoded by name. */
-const ERRORS: Abi = [...usdAbi, ...faucetAbi, ...characterAbi, ...vaultAbi, ...questAbi, ...battleAbi, ...juryAbi, ...treasuryAbi, ...registryAbi, ...clipsAbi].filter(
-  (item) => item.type === "error",
-) as unknown as Abi;
 
 const BY_NAME: Record<string, string> = {
   AlreadyEnlisted: "You are already on the jury list.",
@@ -27,17 +23,18 @@ const BY_NAME: Record<string, string> = {
   BattleStillOpen: "This battle is still open.",
   BadWindow: "Those times don't work. Give clips and votes at least a minute each, and end within 30 days.",
   BountyClosed: "This bounty is closed.",
-  CannotProposeYet: "The result can't be reported yet.",
   ChallengeWindowClosed: "The window to dispute this has closed.",
   ChallengeWindowOpen: "The dispute window is still open. Try again when it ends.",
   ClipIsHidden: "The creator hid that clip.",
   HandleTaken: "That name is taken.",
   InsufficientBalance: "There isn't enough there.",
   InvalidAllocation: "That share is too high. The community can put up to 50% of the treasury to work.",
+  InvalidDescription: "Tell the community what it's for, in a sentence or two.",
   InvalidHandle: "That name isn't allowed.",
   InvalidName: "Pick a name between 1 and 24 characters.",
   InvalidSplit: "The split has to add up to 100%, with at least 2% for the community.",
-  InvalidTitle: "Give the bounty a title (up to 80 characters).",
+  InvalidText: "Ask a question and name both sides, keeping each one short.",
+  InvalidTitle: "Give it a title (up to 80 characters).",
   InvalidUrl: "Paste the full https:// link to your clip.",
   InvalidTarget: "That share is too high. The community can put up to 50% of the treasury to work.",
   NoCharacter: "Create your character first.",
@@ -52,25 +49,26 @@ const BY_NAME: Record<string, string> = {
   NotEligible: "You need to be a Judge at level 5 or higher.",
   NotEnlisted: "You aren't on the jury list.",
   NotJuror: "You weren't picked for this jury.",
-  NotJury: "That can only be done by the jury.",
   NotOperator: "Only the creator or a moderator can do that.",
   NotParticipant: "Only people who took part can do that.",
   NotResolved: "That isn't settled yet.",
+  NotSeated: "The jury for this case hasn't been picked yet.",
   NothingToClaim: "There's nothing to claim here.",
   OperatorCannotPlay: "Creators and moderators can't play in their own guild.",
   OwnClip: "You can't vote for your own clip.",
   ProposalUsed: "That community payout was already used.",
   QuestClosed: "Backing is closed for this quest.",
   SideLocked: "You already picked the other side.",
-  Soulbound: "Characters can't be moved.",
   StrategyInUse: "That can't change while money is in it.",
   SubmissionsClosed: "Clips are closed for this bounty.",
   TooEarly: "It's too early. Try again a bit later.",
   TooManyClips: "This bounty already has 50 clips.",
   UnknownBattle: "We couldn't find that battle.",
   UnknownBounty: "We couldn't find that bounty.",
+  UnknownCase: "We couldn't find that case.",
   UnknownClip: "We couldn't find that clip.",
   UnknownCreator: "We couldn't find that guild.",
+  UnknownProposal: "We couldn't find that proposal.",
   UnknownQuest: "We couldn't find that quest.",
   VotingActive: "Voting is still open.",
   VotingClosed: "Voting has ended.",
@@ -80,23 +78,45 @@ const BY_NAME: Record<string, string> = {
   WrongStage: "That can't be done at this stage.",
   ZeroAmount: "Enter an amount greater than zero.",
   Cooldown: "Practice gold is on cooldown. You can claim more in about an hour.",
-  // OpenZeppelin
-  ERC20InsufficientBalance: "You need more practice gold for that.",
-  ERC20InsufficientAllowance: "Something went wrong with the approval. Try again.",
-  AccessControlUnauthorizedAccount: "You can't do that.",
+  NotAuthorized: "You can't do that.",
+  Overflow: "That number is too large.",
+  InvalidMix: "That share is too high for liquid staking.",
+  // XLM tips, priced by Reflector in the vault
+  PriceUnavailable: "XLM tips are paused: there's no XLM price right now. Try again later, or tip in USDC.",
+  PriceStale: "The XLM price is out of date. Try again in a few minutes, or tip in USDC.",
+  BadPrice: "XLM tips are paused: the XLM price looks wrong right now. Try again later, or tip in USDC.",
+  TipTooSmall: "Tips start at $1.",
+  TipTooLarge: "Tips go up to $100 each.",
+};
+
+/** Where a name means something more specific on one contract. */
+const BY_CONTRACT_NAME: Partial<Record<ErrorContract | "xlm", Record<string, string>>> = {
+  // the practice gold token
+  usd: {
+    InsufficientBalance: "You need more practice gold for that.",
+    InsufficientAllowance: "Something went wrong with the payment. Try again.",
+  },
+  xlm: {
+    BalanceError: "You need more XLM for that.",
+    AccountMissingError: "That account doesn't exist on Stellar yet.",
+    TrustlineMissingError: "That account can't receive this yet.",
+    NegativeAmountError: "Enter an amount greater than zero.",
+  },
 };
 
 /** [pattern on the error text, message]. Checked in order, first match wins. */
 const BY_TEXT: [RegExp, string][] = [
+  // a passkey prompt the viewer closed (WebAuthn says NotAllowedError, also on its own timeout)
+  [/NotAllowedError|timed out or was not allowed|user (rejected|denied|cancel)|rejected the request|request (was )?(rejected|denied)|cancell?ed/i, "Cancelled."],
+  [/NotSupportedError|webauthn is not supported|PublicKeyCredential is not defined/i, "This browser can't use passkeys. Try Chrome, Safari or Edge."],
   [/invalid (email )?(verification |login )?code|incorrect (verification )?code|code (is )?(invalid|incorrect|expired)|too many attempts/i, "That code isn't right, or it expired. Check it and try again."],
-  [/user (rejected|denied|cancel)|rejected the request|request (was )?(rejected|denied)|cancell?ed/i, "Cancelled."],
-  [/MockUSD: cooldown/i, "Practice gold is on cooldown. You can claim more in about an hour."],
   [/rate limit|too many requests|\b429\b/i, "Slow down a little, then try again."],
-  [/sponsor|paymaster|\bAA3\d\b|policy|daily limit|quota/i, "We couldn't cover the network fee just now. Try again in a moment."],
-  [/\bAA2\d\b|nonce|replacement underpriced|already known|user ?op(eration)? (was )?(reverted|failed)/i, "That didn't go through. Try again in a moment."],
+  // the relayer (OpenZeppelin Channels) pays the fee
+  [/\brelay|channels?\b|insufficient ?fee|tx_?insufficient_?fee|sponsor|daily limit|quota/i, "We couldn't cover the network fee just now. Try again in a moment."],
+  [/tx_?bad_?seq|tx_?too_?late|tx_?too_?early|already known|try_again_later|TRY_AGAIN_LATER/i, "That didn't go through. Try again in a moment."],
   [/failed to fetch|networkerror|network request failed|timed? ?out|offline|ECONN|socket hang up|ENOTFOUND/i, "Can't reach the network. Check your connection and try again."],
   [/not (yet )?deployed/i, "This isn't switched on yet."],
-  [/execution reverted|reverted/i, "That didn't go through. Check the details and try again."],
+  [/HostError|Error\(\w+, ?[#\w]+\)|tx_?failed|txFailed|reverted|trapped/i, "That didn't go through. Check the details and try again."],
 ];
 
 export const GENERIC_ERROR = "Something went wrong. Please try again.";
@@ -104,9 +124,10 @@ export const GENERIC_ERROR = "Something went wrong. Please try again.";
 /** An error whose message is already written for the viewer; friendlyError passes it through untouched. */
 export class FriendlyError extends Error {}
 
-/** Collects everything readable from an error and the errors that caused it. */
-function textOf(error: unknown): string {
+/** Everything readable from an error and the errors that caused it, plus the contract a read was sent to. */
+function inspect(error: unknown): { text: string; contractId?: string } {
   const parts: string[] = [];
+  let contractId: string | undefined;
   const seen = new Set<unknown>();
   let current: unknown = error;
   for (let depth = 0; current && depth < 8 && !seen.has(current); depth++) {
@@ -115,45 +136,64 @@ function textOf(error: unknown): string {
       parts.push(current);
       break;
     }
-    const e = current as { message?: unknown; shortMessage?: unknown; details?: unknown; cause?: unknown; name?: unknown };
-    for (const key of ["shortMessage", "message", "details"] as const) {
+    const e = current as { message?: unknown; name?: unknown; details?: unknown; cause?: unknown; contractId?: unknown };
+    for (const key of ["name", "message", "details"] as const) {
       const v = e[key];
       if (typeof v === "string") parts.push(v);
     }
+    if (typeof e.contractId === "string") contractId ??= e.contractId;
     current = e.cause;
   }
-  return parts.join("\n");
+  return { text: parts.join("\n"), contractId };
 }
 
-/** Finds a revert payload in the text ("0x" + a 4-byte selector + args) and names the custom error. */
-function customErrorName(text: string): string | undefined {
-  for (const match of text.matchAll(/0x[0-9a-fA-F]{8,}/g)) {
-    try {
-      return decodeErrorResult({ abi: ERRORS, data: match[0] as `0x${string}` }).errorName;
-    } catch {
-      // not an error payload we know (an address, a hash, ...)
-    }
+const ID_TO_CONTRACT = new Map<string, ErrorContract | "xlm">(
+  (Object.entries(CONTRACTS) as [keyof typeof CONTRACTS, string][]).flatMap(([key, id]) =>
+    id && key !== "reflector" ? [[id, key as ErrorContract | "xlm"] as const] : [],
+  ),
+);
+
+function nameIn(contract: ErrorContract | "xlm", code: number): string | undefined {
+  if (contract === "xlm") return XLM_ERRORS[code];
+  return COMMON_ERRORS[code] ?? CONTRACT_ERRORS[contract][code];
+}
+
+/**
+ * The message for a contract error code. The diagnostic log lists events newest first, so its last
+ * error event is the contract the failure started in (an outer contract repeats the same code). Without
+ * a contract in the text, the one a read was sent to (`contractId`), then the contract that was called.
+ * With no contract at all, a code is used only when every contract agrees on what it means.
+ */
+function contractMessage(text: string, contractId: string | undefined): string | undefined {
+  const codeMatch = /Error\(Contract, ?#(\d+)\)/.exec(text);
+  if (!codeMatch) return undefined;
+  const code = Number(codeMatch[1]);
+
+  const origins = [...text.matchAll(/contract:(C[A-Z2-7]{55})[^\n]*Error\(Contract, ?#(\d+)\)/g)];
+  const origin = origins.at(-1);
+  const called = /fn_call, ?(C[A-Z2-7]{55})/.exec(text)?.[1];
+  const id = origin?.[1] ?? contractId ?? called;
+  const errorCode = origin ? Number(origin[2]) : code;
+
+  let name: string | undefined;
+  let contract: ErrorContract | "xlm" | undefined;
+  if (id) {
+    contract = ID_TO_CONTRACT.get(id);
+    name = contract ? nameIn(contract, errorCode) : undefined;
+  } else {
+    const names = new Set((Object.keys(CONTRACT_ERRORS) as ErrorContract[]).map((c) => nameIn(c, errorCode)).filter(Boolean));
+    name = names.size === 1 ? [...names][0] : undefined;
   }
-  return undefined;
+  if (!name) return undefined;
+  return (contract && BY_CONTRACT_NAME[contract]?.[name]) ?? BY_NAME[name];
 }
-
-/** What the email sign-in says when Privy refuses (its `privyErrorCode`). */
-const BY_PRIVY_CODE: Record<string, string> = {
-  invalid_credentials: "That code isn't right, or it expired. Check it and try again.",
-  too_many_requests: "Too many tries. Wait a minute, then send a new code.",
-  captcha_failure: "We couldn't check that you're human. Reload the page and try again.",
-  disallowed_login_method: "Email sign-in is switched off right now.",
-  allowlist_rejected: "This email isn't on the list for this test yet.",
-};
 
 export function friendlyError(error: unknown): string {
   if (error instanceof FriendlyError) return error.message;
-  const code = (error as { privyErrorCode?: unknown } | null)?.privyErrorCode;
-  if (typeof code === "string" && BY_PRIVY_CODE[code]) return BY_PRIVY_CODE[code];
-  const text = textOf(error);
+  const { text, contractId } = inspect(error);
 
-  const name = customErrorName(text) ?? /\b([A-Z][A-Za-z0-9]+)\(\)/.exec(text)?.[1];
-  if (name && BY_NAME[name]) return BY_NAME[name];
+  const fromContract = contractMessage(text, contractId);
+  if (fromContract) return fromContract;
 
   for (const [pattern, message] of BY_TEXT) if (pattern.test(text)) return message;
   return GENERIC_ERROR;

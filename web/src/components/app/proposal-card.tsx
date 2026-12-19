@@ -1,7 +1,6 @@
 "use client";
 
 import * as React from "react";
-import { zeroAddress } from "viem";
 import { CONTRACTS } from "@/lib/chain/config";
 import { Check } from "lucide-react";
 import { cn } from "@/lib/utils/cn";
@@ -39,7 +38,7 @@ export function ProposalCard({
   const myVote = session.state.proposalVotes[proposal.id];
   const voted = myVote !== undefined;
   // a payout to the clip board funds clip bounties, not a person
-  const toClipBoard = CONTRACTS.clips !== zeroAddress && proposal.recipient.toLowerCase() === CONTRACTS.clips.toLowerCase();
+  const toClipBoard = CONTRACTS.clips !== "" && proposal.recipient === CONTRACTS.clips;
   // what my vote counted with (recorded when I voted), else what it would count with now
   const w = session.state.proposalVoteWeights[proposal.id] ?? session.weight;
   const layer = LAYER_LOCAL && voted;

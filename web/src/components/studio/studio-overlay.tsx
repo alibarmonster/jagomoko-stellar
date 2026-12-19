@@ -5,7 +5,6 @@ import { RadioGroup } from "radix-ui";
 import { Check, Copy } from "lucide-react";
 import { cn } from "@/lib/utils/cn";
 import { SAMPLE_DATA } from "@/lib/config";
-import { CROSSCHAIN_LIVE, TIP_SOURCES } from "@/lib/chain/config";
 import { sendOverlayTest } from "@/lib/overlay/client";
 import { isOverlayKey, newOverlayKey } from "@/lib/overlay/key";
 import { isTestKind, TEST_KINDS, TEST_LABELS, type TestKind } from "@/lib/overlay/test-alerts";
@@ -17,7 +16,6 @@ import { Card } from "@/components/ui/card";
 import { Switch } from "@/components/ui/switch";
 import { useToast } from "@/components/ui/toast";
 import { useMounted } from "@/components/clock";
-import { useWeb3 } from "@/components/experience";
 import { OverlayStage } from "@/components/overlay/overlay-stage";
 import { ScaledCanvas } from "@/components/overlay/scaled-canvas";
 import { useStudio, type AnchorPos, useRealmHandle } from "./studio-store";
@@ -45,8 +43,6 @@ export function StudioOverlay({ quest, battle }: { quest: Quest | null; battle: 
   const [key, setKey] = React.useState<string | null>(null);
   const [sending, setSending] = React.useState<TestKind | null>(null);
   const { anchor, reducedMotion } = studio.state.overlay;
-  // the overlay follows the studio's Web2 / Web3 switch through its URL (?mode=web3)
-  const web3 = useWeb3();
   const qrStore = `jagomoko.overlay-qr.${handle}`;
   const [showQr, setShowQr] = React.useState(false);
   React.useEffect(() => setShowQr(load<boolean>(qrStore) === true), [qrStore]);
@@ -79,7 +75,6 @@ export function StudioOverlay({ quest, battle }: { quest: Quest | null; battle: 
   if (reducedMotion) params.set("motion", "off");
   if (key) params.set("key", key);
   if (showQr) params.set("qr", "1");
-  if (web3) params.set("mode", "web3");
   if (!tipSoundOn) params.set("sound", "off");
   const query = params.toString();
   const path = `${routes.overlay(handle)}${query ? `?${query}` : ""}`;
@@ -180,9 +175,7 @@ export function StudioOverlay({ quest, battle }: { quest: Quest | null; battle: 
               <span>
                 Tip QR
                 <span className="mt-0.5 block text-xs text-muted">
-                  {web3 && CROSSCHAIN_LIVE
-                    ? `A QR viewers scan to tip from their phones, with an email or with ETH from ${TIP_SOURCES[0]?.short ?? "another chain"}.`
-                    : "A QR viewers scan to tip from their phones, with just an email."}{" "}
+                  A QR viewers scan to tip from their phones, with just an email.{" "}
                   It needs this site to be reachable from their phones.
                 </span>
               </span>
@@ -205,7 +198,7 @@ export function StudioOverlay({ quest, battle }: { quest: Quest | null; battle: 
             Send a sample alert to the overlay running in OBS, to check your scene without waiting for a viewer. It works once the URL above (with its private key) is in OBS.
           </p>
           <div className="mt-4 flex flex-wrap gap-2">
-            {TEST_KINDS.filter((kind) => web3 || kind !== "crosschain").map((kind) => (
+            {TEST_KINDS.map((kind) => (
               <Button key={kind} variant="secondary" size="sm" disabled={!key || sending !== null} loading={sending === kind} onClick={() => void sendTest(kind)}>
                 {TEST_LABELS[kind]}
               </Button>
@@ -233,8 +226,7 @@ export function StudioOverlay({ quest, battle }: { quest: Quest | null; battle: 
               battle={battle}
               anchor={anchor}
               demo
-              web3={web3}
-              tipQr={showQr && mounted ? `${window.location.origin}${routes.tip(handle, { eth: web3 })}` : undefined}
+              tipQr={showQr && mounted ? `${window.location.origin}${routes.tip(handle)}` : undefined}
             />
           </ScaledCanvas>
           <span className="absolute left-3 top-3 rounded-xs bg-ink/55 px-2 py-1 font-mono text-2xs text-on-inverse backdrop-blur-sm">Preview on sample footage</span>

@@ -9,7 +9,6 @@ import { formatUsd } from "@/lib/utils/money";
 import { motionOff } from "@/lib/utils/motion";
 import type { Role } from "@/lib/domain/roles";
 import type { Battle, Quest } from "@/lib/data/types";
-import { TIP_SOURCES } from "@/lib/chain/config";
 import { Avatar } from "@/components/ui/avatar";
 import { Confetti } from "@/components/ui/confetti";
 import { Countdown } from "@/components/ui/countdown";
@@ -70,16 +69,16 @@ function BattleBar({ battle }: { battle: Battle }) {
  * A QR to the guild's tip page, for viewers watching on another screen. In web2 it is an everyday
  * tip with an email; in web3 it says the page also takes ETH from another chain (contract v2).
  */
-function TipQr({ url, web3 }: { url: string; web3: boolean }) {
+function TipQr({ url }: { url: string }) {
   const shown = url.replace(/^https?:\/\//, "");
   return (
     <div className={cn(panel, "flex w-[540px] items-center gap-5 p-5")}>
       <QrCode value={url} size={150} label={`Scan to tip: ${shown}`} className="shrink-0 rounded-sm" />
       <div className="min-w-0">
-        <p className="font-mono text-[18px] text-bc-muted">{web3 ? "Tip from any chain" : "Tip from your phone"}</p>
-        <p className="mt-1 text-[28px] font-medium leading-tight">{web3 ? "Scan to tip with ETH" : "Scan to tip"}</p>
+        <p className="font-mono text-[18px] text-bc-muted">Tip from your phone</p>
+        <p className="mt-1 text-[28px] font-medium leading-tight">Scan to tip</p>
         <p className="mt-1 font-mono text-[18px] text-bc-muted">
-          {web3 ? `from ${TIP_SOURCES[0]?.short ?? "another chain"}, no account needed` : "sign in with email, no app needed"}
+          sign in with email, no app needed
         </p>
         <p className="mt-2 truncate font-mono text-[18px] text-bc-signal">{shown}</p>
       </div>
@@ -171,8 +170,6 @@ const DEMO_ALERTS: AlertEvent[] = [
   { name: "Alice", role: "Knight", level: 7, text: "backed $10", tier: "cheer", jago: true },
   { name: "Anonymous", text: "tipped $2", tier: "peek", moko: true },
   { name: "Rina", role: "Bard", level: 3, text: "tipped $5", message: "that clutch was unreal", tier: "cheer" },
-  // web3 only: a tip from another chain names where it came from
-  { name: "0x3f2a…91c4", text: "tipped $10", lead: "From Sepolia · via LayerZero", message: "gg from Sepolia", tier: "cheer", moko: true },
   { name: "Gus", role: "Knight", level: 4, text: "backed $25", tier: "party" },
   { name: "Hana", role: "Seer", level: 4, text: "picked a side with $3", tier: "peek" },
   { name: "Faye", role: "Bard", level: 4, text: "won the clip bounty ($20)", tier: "party" },
@@ -201,14 +198,11 @@ export function OverlayStage({
   alert = null,
   outcome = null,
   tipQr,
-  web3 = false,
   className,
 }: {
   quest: Quest | null;
   battle: Battle | null;
-  /** the streamer runs the overlay in web3 (?mode=web3): chains are named, the QR offers ETH */
-  web3?: boolean;
-  /** the guild's tip page: shows a QR for tips from other chains */
+  /** the guild's tip page: shows a QR so viewers can tip from their phones */
   tipQr?: string;
   anchor?: OverlayAnchor;
   /** cycle sample events, to preview without a live stream */
@@ -218,8 +212,7 @@ export function OverlayStage({
   outcome?: OutcomeEvent | null;
   className?: string;
 }) {
-  // web2 previews leave out the alert that names another chain
-  const demoAlerts = React.useMemo(() => (web3 ? DEMO_ALERTS : DEMO_ALERTS.filter((a) => !a.lead)), [web3]);
+  const demoAlerts = DEMO_ALERTS;
   const [alertIdx, setAlertIdx] = React.useState<number | null>(demo ? 0 : null);
   const [outcomeIdx, setOutcomeIdx] = React.useState<number | null>(null);
   const [animate, setAnimate] = React.useState(false);
@@ -268,7 +261,7 @@ export function OverlayStage({
       )}
       {battle ? <BattleBar battle={battle} /> : null}
       {quest ? <QuestTracker quest={quest} /> : null}
-      {tipQr ? <TipQr url={tipQr} web3={web3} /> : null}
+      {tipQr ? <TipQr url={tipQr} /> : null}
     </div>
   );
 }

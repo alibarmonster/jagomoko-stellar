@@ -17,7 +17,6 @@ const ANCHORS: OverlayAnchor[] = ["bottom-left", "bottom-right", "top-right"];
  *   ?motion=off   (still panels, no slide-ins)
  *   ?key=...      (private key from the studio: lets "Send a test" show an alert here)
  *   ?qr=1         (a QR to the guild's tip page, so viewers can tip from their phones)
- *   ?mode=web3    (name the chain a tip came from, and offer ETH tips on the QR; web2 is the default)
  *   ?sound=off    (tips make no sound; by default a tip plays three seconds of public/sounds/tip-alert.mp3)
  */
 
@@ -35,10 +34,10 @@ export default async function OverlayPage({
   searchParams,
 }: {
   params: Promise<{ handle: string }>;
-  searchParams: Promise<{ anchor?: string; key?: string; qr?: string; mode?: string; sound?: string }>;
+  searchParams: Promise<{ anchor?: string; key?: string; qr?: string; sound?: string }>;
 }) {
   const { handle } = await params;
-  const { anchor: rawAnchor, key, qr, mode, sound } = await searchParams;
+  const { anchor: rawAnchor, key, qr, sound } = await searchParams;
   // OBS must never be left with an error page: if the live record can't be read right now, the
   // overlay still loads and reads it itself a few seconds later (an unknown guild is still a 404)
   const world = await getWorld(handle).catch(() => undefined);
@@ -46,13 +45,11 @@ export default async function OverlayPage({
   const handleKey = world?.creator.handleKey ?? handle.toLowerCase();
 
   const anchor = ANCHORS.find((a) => a === rawAnchor) ?? "bottom-left";
-  const web3 = mode === "web3";
-  // a web3 overlay promises ETH, so its QR opens the tip page on the ETH form
-  const tipQr = qr === "1" ? `${await siteOrigin()}${routes.tip(handleKey, { eth: web3 })}` : undefined;
+  const tipQr = qr === "1" ? `${await siteOrigin()}${routes.tip(handleKey)}` : undefined;
   if (!SAMPLE_DATA || !world) {
     return (
       <main className="relative h-[1080px] w-[1920px]">
-        <LiveOverlay handle={handleKey} anchor={anchor} testKey={isOverlayKey(key) ? key : undefined} tipQr={tipQr} web3={web3} sound={sound !== "off"} />
+        <LiveOverlay handle={handleKey} anchor={anchor} testKey={isOverlayKey(key) ? key : undefined} tipQr={tipQr} sound={sound !== "off"} />
       </main>
     );
   }
@@ -61,7 +58,7 @@ export default async function OverlayPage({
 
   return (
     <main className="relative h-[1080px] w-[1920px]">
-      <OverlayStage quest={quest} battle={battle} anchor={anchor} demo tipQr={tipQr} web3={web3} />
+      <OverlayStage quest={quest} battle={battle} anchor={anchor} demo tipQr={tipQr} />
     </main>
   );
 }

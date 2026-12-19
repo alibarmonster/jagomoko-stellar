@@ -13,7 +13,7 @@ export interface ToastInput {
   tone?: ToastTone;
   /** ms; default 5000, or 8000 when there is a link to follow */
   duration?: number;
-  /** a link under the text, like "View on Monadscan"; opens in a new tab. `web3Only` hides it in web2 (no receipts there). */
+  /** a link under the text, like "View on StellarExpert"; opens in a new tab. `web3Only` hides it in web2 (no receipts there). */
   action?: { label: string; href: string; web3Only?: boolean };
 }
 

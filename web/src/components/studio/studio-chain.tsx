@@ -2,7 +2,7 @@
 
 /**
  * Chain studio: every action is a real transaction against the realm this account owns, sent as one
- * sponsored batch (see lib/aa). The streamer never pays or sees a fee. After each action it waits for
+ * invocation whose fee the relayer pays (see lib/wallet). The streamer never pays or sees a fee. After each action it waits for
  * the live record to reach that transaction, then tells every live screen to refresh.
  *
  * What a studio screen SHOWS (quests, battles, balances, the split) comes from the live record;
@@ -10,8 +10,8 @@
  */
 
 import * as React from "react";
-import { isAddress } from "viem";
-import { createCalls, toId, type Call } from "@/lib/chain/calls";
+import { isStellarAddress } from "@/lib/chain/address";
+import { createCalls, toId, type Call, type CallBuilders } from "@/lib/chain/calls";
 import { CLIPS_LIVE, CONTRACTS } from "@/lib/chain/config";
 import { needMoney } from "@/components/session-core";
 import { waitForIndexer } from "@/lib/data/client";
@@ -21,7 +21,6 @@ import { DATA_CHANGED_EVENT } from "@/components/app/auto-refresh";
 import { useSession, type Result } from "@/components/session";
 import { INITIAL, StudioContext, validProof, type StudioApi, type StudioState } from "./studio-core";
 
-const calls = createCalls(CONTRACTS);
 const OVERLAY_KEY = "jagomoko.chain-studio.overlay.v1";
 const fail =(error: string): { ok: false; error: string } => ({ ok: false, error });
 const CLIPS_OFF = "Clip bounties aren't switched on yet.";
@@ -47,8 +46,16 @@ export default function ChainStudioProvider({ children }: { children: React.Reac
       return r ? toId(r.creatorId) : null;
     };
 
-    /** Sends one sponsored batch, waits for the live record, and refreshes every live screen. */
-    async function run(list: Call[]): Promise<Result> {
+    /** Sends one call for this account, waits for the live record, and refreshes every live screen. */
+    async function run(build: (calls: CallBuilders) => Call[]): Promise<Result> {
+      const me = latest.current.address;
+      if (!me) return fail("Sign in first.");
+      let list: Call[];
+      try {
+        list = build(createCalls(CONTRACTS, me));
+      } catch {
+        return fail("Your account is still starting. Try again in a moment.");
+      }
       const sent = await latest.current.send(list);
       if (!sent.ok) return sent;
       await waitForIndexer(sent.value.blockNumber);
@@ -66,7 +73,7 @@ export default function ChainStudioProvider({ children }: { children: React.Reac
         const id = realmId();
         if (id === null) return fail(needRealm);
         const deadline = BigInt(Math.floor(Date.now() / 1000) + Math.round(minutes * 60));
-        return run(calls.createQuest(id, t, deadline));
+        return run((calls) => calls.createQuest(id, t, deadline));
       },
 
       async createBattle({ question, sideA, sideB, minutes, pointsMode }) {
@@ -79,7 +86,7 @@ export default function ChainStudioProvider({ children }: { children: React.Reac
         const id = realmId();
         if (id === null) return fail(needRealm);
         const closeTime = BigInt(Math.floor(Date.now() / 1000) + Math.round(minutes * 60));
-        return run(calls.createBattle(id, q, a, b, closeTime, pointsMode));
+        return run((calls) => calls.createBattle(id, q, a, b, closeTime, pointsMode));
       },
 
       async reportQuest(rawId, verdict, proofUrl) {
@@ -87,7 +94,7 @@ export default function ChainStudioProvider({ children }: { children: React.Reac
         if (!proof.ok) return fail(proof.error);
         const id = toId(rawId);
         if (id === null) return fail("We couldn't find that quest.");
-        return run(calls.proposeQuestOutcome(id, verdict === "Yes", proof.url ?? ""));
+        return run((calls) => calls.proposeQuestOutcome(id, verdict === "Yes", proof.url ?? ""));
       },
 
       async reportBattle(rawId, sideAWon, proofUrl) {
@@ -95,13 +102,13 @@ export default function ChainStudioProvider({ children }: { children: React.Reac
         if (!proof.ok) return fail(proof.error);
         const id = toId(rawId);
         if (id === null) return fail("We couldn't find that battle.");
-        return run(calls.proposeBattleOutcome(id, sideAWon, proof.url ?? ""));
+        return run((calls) => calls.proposeBattleOutcome(id, sideAWon, proof.url ?? ""));
       },
 
       async finalize(kind, rawId) {
         const id = toId(rawId);
         if (id === null) return fail("We couldn't find that.");
-        return run(kind === "q" ? calls.finalizeQuest(id) : calls.finalizeBattle(id));
+        return run((calls) => (kind === "q" ? calls.finalizeQuest(id) : calls.finalizeBattle(id)));
       },
 
       skipWindow() {
@@ -113,36 +120,36 @@ export default function ChainStudioProvider({ children }: { children: React.Reac
         if (split.treasuryBps + split.communityBps < 200) return fail("At least 2% has to go to the community.");
         const id = realmId();
         if (id === null) return fail(needRealm);
-        return run(calls.queueSplit(id, split));
+        return run((calls) => calls.queueSplit(id, split));
       },
 
       async applySplit() {
         const id = realmId();
         if (id === null) return fail(needRealm);
-        return run(calls.applySplit(id));
+        return run((calls) => calls.applySplit(id));
       },
 
       async addModerator(who) {
         const address = who.trim();
-        if (!isAddress(address, { strict: false })) return fail("Enter their account address. It starts with 0x.");
+        if (!isStellarAddress(address)) return fail("Enter their account address. It starts with G or C.");
         const id = realmId();
         if (id === null) return fail(needRealm);
-        return run(calls.setModerator(id, address, true));
+        return run((calls) => calls.setModerator(id, address, true));
       },
 
       async removeModerator(who) {
-        if (!isAddress(who, { strict: false })) return fail("We couldn't find that moderator.");
+        if (!isStellarAddress(who)) return fail("We couldn't find that moderator.");
         const id = realmId();
         if (id === null) return fail(needRealm);
-        return run(calls.setModerator(id, who, false));
+        return run((calls) => calls.setModerator(id, who, false));
       },
 
       async withdraw() {
         const id = realmId();
         const to = latest.current.address;
         if (id === null) return fail(needRealm);
-        if (!to || !isAddress(to)) return fail("Your account is still starting. Try again in a moment.");
-        return run(calls.withdrawEarnings(id, to));
+        if (!to || !isStellarAddress(to)) return fail("Your account is still starting. Try again in a moment.");
+        return run((calls) => calls.withdrawEarnings(id, to));
       },
 
       async createBounty({ title, reward, clipMinutes, voteMinutes }) {
@@ -160,7 +167,7 @@ export default function ChainStudioProvider({ children }: { children: React.Reac
         const start = Math.floor(Date.now() / 1000) + 15;
         const submitEnd = BigInt(start + Math.round(clipMinutes * 60));
         const voteEnd = submitEnd + BigInt(Math.round(voteMinutes * 60));
-        return run(calls.createBounty(id, t, reward, submitEnd, voteEnd));
+        return run((calls) => calls.createBounty(id, t, reward, submitEnd, voteEnd));
       },
 
       async askCommunity({ amount, description }) {
@@ -170,7 +177,7 @@ export default function ChainStudioProvider({ children }: { children: React.Reac
         if (d.length < 10) return fail("Tell the community what the money is for (at least a sentence).");
         const id = realmId();
         if (id === null) return fail(needRealm);
-        return run(calls.askCommunity(id, amount, d));
+        return run((calls) => calls.askCommunity(id, amount, d));
       },
 
       async fundBounty(rawBounty, rawProposal) {
@@ -178,28 +185,28 @@ export default function ChainStudioProvider({ children }: { children: React.Reac
         const bounty = toId(rawBounty);
         const proposal = toId(rawProposal);
         if (bounty === null || proposal === null) return fail("We couldn't find that.");
-        return run(calls.fundBounty(bounty, proposal));
+        return run((calls) => calls.fundBounty(bounty, proposal));
       },
 
       async returnPayout(rawProposal) {
         if (!CLIPS_LIVE) return fail(CLIPS_OFF);
         const proposal = toId(rawProposal);
         if (proposal === null) return fail("We couldn't find that payout.");
-        return run(calls.returnPayout(proposal));
+        return run((calls) => calls.returnPayout(proposal));
       },
 
       async hideClip(rawClip, hidden) {
         if (!CLIPS_LIVE) return fail(CLIPS_OFF);
         const clip = toId(rawClip);
         if (clip === null) return fail("We couldn't find that clip.");
-        return run(calls.hideClip(clip, hidden));
+        return run((calls) => calls.hideClip(clip, hidden));
       },
 
       async settleBounty(rawBounty) {
         if (!CLIPS_LIVE) return fail(CLIPS_OFF);
         const bounty = toId(rawBounty);
         if (bounty === null) return fail("We couldn't find that bounty.");
-        return run(calls.finalizeBounty(bounty));
+        return run((calls) => calls.finalizeBounty(bounty));
       },
 
       setOverlay(patch) {

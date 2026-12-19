@@ -5,8 +5,8 @@
 
 /** Behind by more than this and the live numbers count as paused. */
 export const STALL_SECONDS = 120;
-/** Used instead when the time of the indexer's last block is unknown (about two minutes of blocks). */
-export const STALL_BLOCKS = 300;
+/** Used instead when the time of the indexer's last ledger is unknown (about two minutes of ledgers, ~5 s each). */
+export const STALL_BLOCKS = 24;
 
 export interface BlockStamp {
   number: number;

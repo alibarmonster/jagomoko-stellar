@@ -1,85 +1,38 @@
-// Copies a Foundry deployment into the web app, so every address comes from one place.
+// Copies the Soroban deployment into the web app, so every contract id comes from one place.
 //
-//   forge script script/Deploy.s.sol --rpc-url monad_testnet --broadcast   (in ../contracts)
-//   bun run sync:deployment
+//   scripts/deploy.sh testnet      (in ../contracts-stellar)
+//   bun run sync:deployment        (or `node scripts/sync-deployment.mjs [network]`)
 //
-// Reads contracts/deployments/10143.json (written by Deploy.s.sol), writes
-// src/lib/chain/deployment.json. The indexer takes the same addresses through ENVIO_* env vars.
-// Cross-chain tip senders come from the source chains' files (11155111.json for Sepolia), when
-// they exist.
+// Reads contracts-stellar/deployments/<network>.json (written by deploy.sh), writes
+// src/lib/chain/deployment.json (committed). The indexer has its own copy (indexer-stellar/deployment.json).
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
 
-const CHAIN_ID = 10143;
-const here = dirname(fileURLToPath(import.meta.url));
-const source = join(here, `../../contracts/deployments/${CHAIN_ID}.json`);
-const target = join(here, "../src/lib/chain/deployment.json");
+const network = process.argv[2] ?? "testnet";
+const source = new URL(`../../contracts-stellar/deployments/${network}.json`, import.meta.url);
+const target = new URL("../src/lib/chain/deployment.json", import.meta.url);
 
 if (!existsSync(source)) {
-  console.error(`No deployment found at ${source}. Run the deploy script first.`);
+  console.error(`No deployment found at ${source.pathname}. Run contracts-stellar/scripts/deploy.sh first.`);
   process.exit(1);
 }
 
 const raw = JSON.parse(readFileSync(source, "utf8"));
-const NAMES = [
-  "MockUSD",
-  "MockYieldVault",
-  "CreatorRegistry",
-  "Character",
-  "SplitVault",
-  "Jury",
-  "QuestEscrow",
-  "PredictionBattle",
-  "CommunityTreasury",
-];
-// deployed later (DeployClipBoard.s.sol, DeployV2.s.sol, DeployPracticeFaucet.s.sol); without them that feature stays switched off
-const OPTIONAL = ["ClipBoard", "MockMON", "MokoSwap", "MockLST", "LstStrategy", "CommunityPoolVault", "TipReceiver", "PracticeFaucet"];
-// chains a viewer can tip from (DeployTipSender.s.sol writes their files)
-const SOURCES = [{ chainId: 11155111, eid: 40161, name: "Ethereum Sepolia", short: "Sepolia", explorer: "https://sepolia.etherscan.io" }];
+const CONTRACT_ID = /^C[A-Z2-7]{55}$/;
+// the web reads these (lib/chain/config.ts); the first nine are required, the rest switch a feature on
+const REQUIRED = ["CreatorRegistry", "Character", "SplitVault", "Jury", "QuestEscrow", "PredictionBattle", "CommunityTreasury", "MockUSDC", "XLM"];
+const OPTIONAL = ["ClipBoard", "PracticeFaucet", "MockYieldVault", "MockLstLeg", "PoolVault", "Reflector"];
 
 const contracts = {};
-for (const name of NAMES) {
-  if (typeof raw[name] !== "string" || !/^0x[0-9a-fA-F]{40}$/.test(raw[name])) {
-    console.error(`${source}: ${name} is missing or not an address`);
+for (const name of [...REQUIRED, ...OPTIONAL]) {
+  const id = raw.contracts?.[name];
+  if (id === undefined && OPTIONAL.includes(name)) continue;
+  if (typeof id !== "string" || !CONTRACT_ID.test(id)) {
+    console.error(`${source.pathname}: ${name} is missing or not a contract id`);
     process.exit(1);
   }
-  contracts[name] = raw[name];
-}
-for (const name of OPTIONAL) {
-  if (raw[name] === undefined) {
-    console.warn(`${name} is not deployed yet: that feature stays switched off.`);
-    continue;
-  }
-  if (typeof raw[name] !== "string" || !/^0x[0-9a-fA-F]{40}$/.test(raw[name])) {
-    console.error(`${source}: ${name} is not an address`);
-    process.exit(1);
-  }
-  contracts[name] = raw[name];
-}
-if (raw.chainId !== CHAIN_ID) {
-  console.error(`${source}: expected chain ${CHAIN_ID}, found ${raw.chainId}`);
-  process.exit(1);
+  contracts[name] = id;
 }
 
-const sources = [];
-for (const src of SOURCES) {
-  const file = join(here, `../../contracts/deployments/${src.chainId}.json`);
-  if (!existsSync(file)) continue;
-  const d = JSON.parse(readFileSync(file, "utf8"));
-  if (typeof d.TipSender !== "string" || !/^0x[0-9a-fA-F]{40}$/.test(d.TipSender)) {
-    console.error(`${file}: TipSender is not an address`);
-    process.exit(1);
-  }
-  if (d.TipReceiver !== contracts.TipReceiver) {
-    console.warn(`${file}: its TipSender points at another TipReceiver, so it is skipped.`);
-    continue;
-  }
-  sources.push({ ...src, tipSender: d.TipSender });
-}
-if (contracts.TipReceiver && sources.length === 0) console.warn("No tip sender is deployed yet: cross-chain tips stay switched off.");
-
-writeFileSync(target, JSON.stringify({ chainId: CHAIN_ID, deployed: true, startBlock: raw.startBlock ?? 0, contracts, sources }, null, 2) + "\n");
-console.log(`wrote ${target}`);
-for (const [name, address] of Object.entries(contracts)) console.log(`  ${name.padEnd(18)} ${address}`);
-for (const src of sources) console.log(`  TipSender on ${src.short.padEnd(8)} ${src.tipSender}`);
+const out = { network: raw.network ?? network, startLedger: raw.startLedger, contracts };
+writeFileSync(target, `${JSON.stringify(out, null, 2)}\n`);
+console.log(`wrote ${target.pathname} (${out.network}, ${Object.keys(contracts).length} contracts)`);

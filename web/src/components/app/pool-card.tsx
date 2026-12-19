@@ -4,8 +4,7 @@ import * as React from "react";
 import { RefreshCw, Sprout } from "lucide-react";
 import { cn } from "@/lib/utils/cn";
 import { CONTRACTS, POOL_LIVE } from "@/lib/chain/config";
-import { createCalls } from "@/lib/chain/calls";
-import { browserPublicClient } from "@/lib/chain/browser";
+import { createCalls, type Call, type CallBuilders } from "@/lib/chain/calls";
 import { SAMPLE_DATA } from "@/lib/config";
 import { waitForIndexer } from "@/lib/data/client";
 import { formatUsd, type Usd } from "@/lib/utils/money";
@@ -37,7 +36,6 @@ import { DATA_CHANGED_EVENT } from "./auto-refresh";
 import { AuthDialog } from "./auth-dialog";
 import { useCelebrate } from "./reward";
 
-const calls = createCalls(CONTRACTS);
 const pct = (bps: number) => `${Math.round(bps / 100)}%`;
 /** the sample world shows sample numbers, never the live pool's */
 const READ_POOL = POOL_LIVE && !SAMPLE_DATA;
@@ -49,7 +47,7 @@ export function usePool(creatorId?: string) {
   const load = React.useCallback(async () => {
     if (!READ_POOL) return;
     try {
-      setData(await readPool(browserPublicClient(), CONTRACTS, creatorId === undefined ? undefined : BigInt(creatorId)));
+      setData(await readPool(CONTRACTS, creatorId === undefined ? undefined : BigInt(creatorId)));
       setFailed(false);
     } catch {
       setFailed(true);
@@ -71,12 +69,13 @@ export function usePool(creatorId?: string) {
   return { data, failed, reload: load };
 }
 
-/** Sends one sponsored batch, waits for the index to reach it, and tells every live screen. */
+/** Sends one call for this account, waits for the index to reach it, and tells every live screen. */
 export function useChainRun() {
   const s = useSession();
   return React.useCallback(
-    async (list: ReturnType<typeof calls.rebalancePool>) => {
-      const sent = await s.send(list);
+    async (build: (calls: CallBuilders) => Call[]) => {
+      if (!s.address) return { ok: false as const, error: "Sign in first." };
+      const sent = await s.send(build(createCalls(CONTRACTS, s.address)));
       if (!sent.ok) return sent;
       await waitForIndexer(sent.value.blockNumber);
       await s.refresh();
@@ -234,7 +233,7 @@ export function PoolCard({ creatorId, handle, investedCost }: { creatorId: strin
 
   function rebalance() {
     return run(async () => {
-      const r = await runChain(calls.rebalanceTreasury(BigInt(creatorId)));
+      const r = await runChain((calls) => calls.rebalanceTreasury(BigInt(creatorId)));
       if (!r.ok) return push({ tone: "danger", title: "Couldn't rebalance", description: r.error });
       push({ tone: "success", title: "Treasury rebalanced", action: viewTx(r.tx) });
     });

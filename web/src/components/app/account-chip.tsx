@@ -52,7 +52,7 @@ function AccountAddress({ address }: { address: string }) {
         <Copy className="size-4 text-subtle" aria-hidden /> Copy address
       </DropdownMenu.Item>
       <DropdownMenu.Item asChild className={item}>
-        <a href={explorerAddress(address, { tokens: true })} target="_blank" rel="noopener noreferrer">
+        <a href={explorerAddress(address)} target="_blank" rel="noopener noreferrer">
           <ArrowUpRight className="size-4 text-subtle" aria-hidden /> View on {EXPLORER.name}
         </a>
       </DropdownMenu.Item>

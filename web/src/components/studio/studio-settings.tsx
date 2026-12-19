@@ -60,7 +60,7 @@ export function StudioSettings() {
     });
   }
 
-  const shown = (who: string) => (/^0x[0-9a-fA-F]{40}$/.test(who) ? `${who.slice(0, 6)}…${who.slice(-4)}` : who);
+  const shown = (who: string) => (/^[GC][A-Z2-7]{55}$/.test(who) ? `${who.slice(0, 6)}…${who.slice(-4)}` : who);
 
   return (
     <div className="space-y-8">

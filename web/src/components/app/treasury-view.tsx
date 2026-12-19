@@ -171,7 +171,7 @@ export function TreasuryView({ creator, proposals, players }: { creator: Creator
           <Web3Only>
             <p className="mt-3 text-xs text-muted">
               This money is held in the SplitVault contract, counted per guild.{" "}
-              <ExplorerLink href={explorerAddress(CONTRACTS.vault, { tokens: true })}>View on {EXPLORER.name}</ExplorerLink>
+              <ExplorerLink href={explorerAddress(CONTRACTS.vault)}>View on {EXPLORER.name}</ExplorerLink>
             </p>
           </Web3Only>
         ) : null}

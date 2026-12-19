@@ -1,15 +1,13 @@
-import type { Activity } from "./data/types";
 import { load, save } from "./utils/persist";
 
 /**
- * How much of the blockchain the screens show. Everything runs on Monad either way; only the
+ * How much of the blockchain the screens show. Everything runs on Stellar either way; only the
  * receipts differ.
  *   web2 (the default): it feels like any app. A tip is just "sent"; no transaction links,
  *         account addresses, contracts, chains or token names.
- *   web3: the receipts are on screen. Explorer links, the account's address, the contracts
- *         behind the treasury and the pool, and where a cross-chain tip came from.
- * The choice lives in this browser (localStorage). The stream overlay takes it from its URL
- * (?mode=web3), since OBS has its own browser.
+ *   web3: the receipts are on screen. Explorer links, the account's address, and the contracts
+ *         behind the treasury and the pool.
+ * The choice lives in this browser (localStorage).
  */
 export type Experience = "web2" | "web3";
 
@@ -50,24 +48,5 @@ export function subscribeExperience(listener: () => void): () => void {
   return () => {
     listeners.delete(listener);
     if (typeof window !== "undefined") window.removeEventListener("storage", onStorage);
-  };
-}
-
-/** A wallet address standing in for a name (a tip from another chain, from someone without a character). */
-const WALLET_NAME = /^0x[0-9a-f]{4}/i;
-
-/**
- * An activity as a web2 screen shows it: no chain it came from, and no wallet address for a name.
- * A web3 screen shows it as it is.
- */
-export function forExperience(a: Activity, experience: Experience): Activity {
-  if (experience === "web3" || a.via === undefined) return a;
-  const wallet = !a.anonymous && WALLET_NAME.test(a.actorName ?? "");
-  return {
-    ...a,
-    via: undefined,
-    actorName: wallet ? "A viewer" : a.actorName,
-    // the indexer's sentence for a bounced tip names the other chain; a tip's text is the tipper's own words
-    text: a.kind === "TipBounced" ? a.text.replace(" from another chain", "") : a.text,
   };
 }

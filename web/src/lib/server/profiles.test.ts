@@ -4,8 +4,8 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { FileProfileStore } from "./profiles";
 
-const ALICE = "0x7f3a9c0e2b1d4f6a8c0e2b1d4f6a8c0e2b1d4f6a";
-const BOB = "0x1cab000000000000000000000000000000bb1f00";
+const ALICE = "CDKZKXAKHXCA76CEWQOGBAH2SG6I4YY2EWZUGJ4RSAR6P3R5VGF2WN5M";
+const BOB = "CBIHIFQARCBT7ZFG5BEI4D2YR26TV3UKS7I5A4WFLQZDI3MXKNRKKG2C";
 
 let dir: string;
 let path: string;
@@ -23,8 +23,8 @@ describe("FileProfileStore", () => {
 
     const book = await store.book();
     expect(book.nameOf(ALICE)).toBe("Ada");
-    expect(book.nameOf(ALICE.toUpperCase().replace("0X", "0x"))).toBe("Ada");
-    expect(book.holderOf("ada")?.toLowerCase()).toBe(ALICE);
+    expect(book.nameOf(ALICE.toLowerCase())).toBe("Ada");
+    expect(book.holderOf("ada")).toBe(ALICE);
     expect(await store.byUser("u1")).toMatchObject({ name: "Ada" });
 
     // a fresh process reads the same file
@@ -48,7 +48,7 @@ describe("FileProfileStore", () => {
     expect(await store.claim({ address: BOB, name: "Ada", userId: "u2", updatedAt: 3 })).toEqual({ ok: true });
     const book = await store.book();
     expect(book.nameOf(ALICE)).toBe("Grace");
-    expect(book.holderOf("ada")?.toLowerCase()).toBe(BOB);
+    expect(book.holderOf("ada")).toBe(BOB);
   });
 
   it("refuses a change that is not newer than the saved one", async () => {

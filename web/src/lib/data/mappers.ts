@@ -6,7 +6,6 @@
  *  - text fields were already sanitized by the indexer, so they are shown as-is (as plain text)
  */
 import type { Role } from "../domain/roles";
-import { shortAddress } from "../utils/format";
 import type { ClipPlatform } from "../utils/sanitize";
 import type {
   Activity,
@@ -164,8 +163,6 @@ export interface ActivityRow {
   refId: string;
   text: string;
   anonymous?: boolean | null;
-  /** only on an index with the v2 schema */
-  via?: number | null;
   timestamp: Big;
   txHash?: string | null;
 }
@@ -369,8 +366,7 @@ export function mapActivity(r: ActivityRow, players: ReadonlyMap<string, Player>
     id: r.id,
     creatorId: r.creator_id ?? "",
     actor: anonymous ? "" : r.actor,
-    // a tip from another chain comes from a wallet with no character: it shows as that wallet
-    actorName: anonymous ? ANONYMOUS_NAME : (actor?.name ?? (r.via ? shortAddress(r.actor) : undefined)),
+    actorName: anonymous ? ANONYMOUS_NAME : actor?.name,
     actorRole: actor?.role,
     actorLevel: actor?.level,
     anonymous: anonymous || undefined,
@@ -380,7 +376,6 @@ export function mapActivity(r: ActivityRow, players: ReadonlyMap<string, Player>
     text: r.kind === "BattleResolved" ? battleResultText(r.text) : r.text,
     timestamp: ms(r.timestamp),
     txHash: r.txHash ?? undefined,
-    via: r.via ?? undefined,
   };
 }
 

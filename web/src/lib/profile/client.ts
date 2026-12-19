@@ -1,5 +1,3 @@
-import type { Hex } from "viem";
-
 /**
  * The browser side of /api/profile (character names, kept off chain). Like the other readers these
  * never throw: a failure becomes null, or a sentence for the form.
@@ -20,7 +18,7 @@ export async function fetchMyName(token: string): Promise<SavedName | null> {
 export type SaveResult = { ok: true; value: SavedName } | { ok: false; error: string };
 
 /** Saves a name the account signed (see profileMessage). */
-export async function saveMyName(token: string, body: { address: string; name: string; issuedAt: number; signature: Hex }): Promise<SaveResult> {
+export async function saveMyName(token: string, body: { address: string; name: string; issuedAt: number; signature: string }): Promise<SaveResult> {
   try {
     const res = await fetch("/api/profile", {
       method: "POST",

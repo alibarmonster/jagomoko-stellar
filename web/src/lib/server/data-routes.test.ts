@@ -46,7 +46,7 @@ describe("GET /api/realm", () => {
 });
 
 describe("GET /api/mine", () => {
-  const address = "0xe2423bDEe474D88F0ec7fA827cF1a39E0FE70864";
+  const address = "CDKZKXAKHXCA76CEWQOGBAH2SG6I4YY2EWZUGJ4RSAR6P3R5VGF2WN5M";
 
   it("returns an empty history when there is nothing indexed to read", async () => {
     const res = await routes.handleMine(get(`/api/mine?address=${address}`), fresh());
@@ -56,7 +56,7 @@ describe("GET /api/mine", () => {
   });
 
   it("refuses something that is not an account address", async () => {
-    for (const bad of ["", "0x123", "karambol", `${address}00`, "../etc"]) {
+    for (const bad of ["", "0x123", "0xe2423bDEe474D88F0ec7fA827cF1a39E0FE70864", "karambol", `${address}00`, address.toLowerCase(), "../etc"]) {
       expect((await routes.handleMine(get(`/api/mine?address=${encodeURIComponent(bad)}`), fresh())).status, bad).toBe(400);
     }
   });

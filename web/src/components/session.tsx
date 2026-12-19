@@ -5,11 +5,11 @@
  *
  * Two providers fill the same shape (see session-core.ts):
  *  - sample: everything lives in this browser, so the product is explorable offline  (default)
- *  - chain:  real email sign-in and real transactions on Monad testnet with sponsored gas
+ *  - chain:  real transactions on Stellar testnet, fees paid by a relayer
  *            (NEXT_PUBLIC_CHAIN_MODE=true)
  *
- * The chain provider pulls in Privy, permissionless and viem, so it is loaded lazily: sample mode
- * never downloads any of it.
+ * The chain provider pulls in the Stellar SDK, so it is loaded lazily: sample mode never downloads
+ * any of it.
  */
 
 import * as React from "react";

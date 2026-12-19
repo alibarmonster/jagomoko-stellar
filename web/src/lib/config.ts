@@ -9,7 +9,7 @@ export const SAMPLE_DATA = process.env.NEXT_PUBLIC_SAMPLE_DATA !== "false";
 export const LAYER_LOCAL = SAMPLE_DATA;
 
 /**
- * Real sign-in (Privy) and real transactions on Monad testnet with sponsored gas. Independent of
+ * Real transactions on Stellar testnet, fees paid by a relayer. Independent of
  * SAMPLE_DATA: this one is about what a tap DOES, that one is about what the screens SHOW. Both
  * can be on, which is the state until the indexer feeds the screens live data.
  */

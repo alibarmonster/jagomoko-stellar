@@ -1,15 +1,14 @@
 /**
- * Character names live off chain. The chain only gets a stand-in ("Knight-7f3a"), so an
+ * Character names live off chain. The chain only gets a stand-in ("Knight-b4z3"), so an
  * account's name is never written into the public record; jagomoko keeps the real one and shows it
  * (see lib/server/profiles.ts). These rules are shared by the form, the API and the data layer.
  */
-import { getAddress } from "viem";
 import type { Role } from "../domain/roles";
 import { cleanText, LIMITS } from "../utils/sanitize";
 
 /** Names nobody can take: what the screens call someone without a name, and the app's own names. */
 const RESERVED = new Set(["anonymous", "a viewer", "moko", "jagomoko"]);
-const STAND_IN = /^(knight|seer|judge|bard)-[0-9a-f]{4}$/i;
+const STAND_IN = /^(knight|seer|judge|bard)-[a-z2-7]{4}$/i;
 
 /** The case-insensitive form two names are compared by. */
 export const nameKey = (name: string) => name.toLowerCase();
@@ -26,26 +25,26 @@ export function checkName(raw: string): NameCheck {
   return { ok: true, name };
 }
 
-/** What goes on chain instead of the name: the role and the start of the account, e.g. "Knight-7f3a". */
+/** What goes on chain instead of the name: the role and the start of the account (after its G or C), e.g. "Knight-b4z3". */
 export function standIn(role: Role, address: string): string {
-  return `${role}-${address.slice(2, 6).toLowerCase()}`;
+  return `${role}-${address.slice(1, 5).toLowerCase()}`;
 }
 
 /** How long a signed name change stays valid. */
 export const PROFILE_MESSAGE_TTL_MS = 5 * 60_000;
 
 /**
- * The text an account signs to set its name. The name, the account, the sign-in, the chain and the
- * time are all in it, so a signature cannot be reused for another name, account, user or chain, or
+ * The text an account signs to set its name. The name, the account, the sign-in, the network and the
+ * time are all in it, so a signature cannot be reused for another name, account, user or network, or
  * sent again later.
  */
-export function profileMessage(p: { address: string; name: string; userId: string; chainId: number; issuedAt: number }): string {
+export function profileMessage(p: { address: string; name: string; userId: string; network: string; issuedAt: number }): string {
   return [
     "jagomoko: set my character name",
     `Name: ${p.name}`,
-    `Account: ${getAddress(p.address)}`,
+    `Account: ${p.address}`,
     `Signed in as: ${p.userId}`,
-    `Chain: ${p.chainId}`,
+    `Network: ${p.network}`,
     `Issued: ${new Date(p.issuedAt).toISOString()}`,
   ].join("\n");
 }

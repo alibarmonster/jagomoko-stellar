@@ -1,13 +1,12 @@
-import { getAddress } from "viem";
 import { describe, expect, it } from "vitest";
 import { EMPTY_NAME_BOOK, profileMessage } from "../profile/name";
 import { handleProfileGet, handleProfilePost, type ProfileDeps } from "./profile-routes";
 import type { ClaimResult, Profile, ProfileStore } from "./profiles";
 import { RateLimiter } from "./ratelimit";
 
-const ALICE = getAddress("0x7f3a9c0e2b1d4f6a8c0e2b1d4f6a8c0e2b1d4f6a");
+const ALICE = "CDKZKXAKHXCA76CEWQOGBAH2SG6I4YY2EWZUGJ4RSAR6P3R5VGF2WN5M";
 const NOW = Date.UTC(2026, 9, 6, 12);
-const CHAIN = 10143;
+const NETWORK = "Test SDF Network ; September 2015";
 
 class MemoryStore implements ProfileStore {
   profiles: Profile[] = [];
@@ -37,7 +36,7 @@ function setup(over: Partial<ProfileDeps> = {}) {
     store,
     writes: new RateLimiter(10, 60_000, () => NOW),
     reads: new RateLimiter(10, 60_000, () => NOW),
-    chainId: CHAIN,
+    network: NETWORK,
     now: () => NOW,
     ...over,
   };
@@ -58,7 +57,7 @@ function post(body: unknown, token: string | null = "token-u1") {
 function signed(name: string, opts: { userId?: string; issuedAt?: number; address?: string } = {}) {
   const issuedAt = opts.issuedAt ?? NOW - 1_000;
   const address = opts.address ?? ALICE;
-  const message = profileMessage({ address, name, userId: opts.userId ?? "u1", chainId: CHAIN, issuedAt });
+  const message = profileMessage({ address, name, userId: opts.userId ?? "u1", network: NETWORK, issuedAt });
   return { address, name, issuedAt, signature: toHex(message) };
 }
 
@@ -101,7 +100,7 @@ describe("POST /api/profile", () => {
     const { deps, store } = setup();
     expect((await handleProfilePost(post(signed("Anonymous")), deps)).status).toBe(400);
     expect((await handleProfilePost(post(signed("Neon")), deps)).status).toBe(409);
-    store.profiles.push({ address: getAddress("0x1cab000000000000000000000000000000bb1f00"), name: "Ada", userId: "u2", updatedAt: 1 });
+    store.profiles.push({ address: "CBIHIFQARCBT7ZFG5BEI4D2YR26TV3UKS7I5A4WFLQZDI3MXKNRKKG2C", name: "Ada", userId: "u2", updatedAt: 1 });
     const taken = await handleProfilePost(post(signed("ada")), deps);
     expect(taken.status).toBe(409);
     expect(await taken.json()).toEqual({ error: "That name is taken. Pick another one." });
@@ -112,7 +111,8 @@ describe("POST /api/profile", () => {
     expect((await handleProfilePost(post("{oops"), deps)).status).toBe(400);
     expect((await handleProfilePost(post([1, 2]), deps)).status).toBe(400);
     expect((await handleProfilePost(post({ ...signed("Ada"), address: "0x123" }), deps)).status).toBe(400);
-    expect((await handleProfilePost(post({ ...signed("Ada"), signature: "not hex" }), deps)).status).toBe(400);
+    expect((await handleProfilePost(post({ ...signed("Ada"), signature: "" }), deps)).status).toBe(400);
+    expect((await handleProfilePost(post({ ...signed("Ada"), signature: "x".repeat(8_001) }), deps)).status).toBe(400);
     expect((await handleProfilePost(post({ ...signed("Ada"), issuedAt: "soon" }), deps)).status).toBe(400);
   });
 

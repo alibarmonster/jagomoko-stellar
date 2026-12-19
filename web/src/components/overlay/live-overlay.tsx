@@ -21,15 +21,12 @@ export function LiveOverlay({
   anchor,
   testKey,
   tipQr,
-  web3 = false,
   sound = true,
 }: {
   handle: string;
   anchor: OverlayAnchor;
   testKey?: string;
   tipQr?: string;
-  /** the streamer runs the overlay in web3 (?mode=web3) */
-  web3?: boolean;
   /** tips ring (off with ?sound=off) */
   sound?: boolean;
 }) {
@@ -58,7 +55,7 @@ export function LiveOverlay({
       // the guild's Jago wears the crown on stream
       const jago = w.guild.jagoId ? w.guild.members.find((m) => m.id === w.guild.jagoId)?.player.id : undefined;
       // ages are measured on the server's clock: the PC running OBS may be minutes off
-      for (const e of newOverlayEvents(w.activity, seen.current, w.now, { jago, web3 })) {
+      for (const e of newOverlayEvents(w.activity, seen.current, w.now, { jago })) {
         if (e.alert) alerts.current.push(e.alert);
         if (e.outcome) outcomes.current.push(e.outcome);
       }
@@ -79,7 +76,7 @@ export function LiveOverlay({
       cursor = result.cursor;
       if (first) return;
       for (const kind of result.kinds) {
-        const e = testOverlayEvent(kind, `test-${++tests}`, { web3 });
+        const e = testOverlayEvent(kind, `test-${++tests}`);
         if (e.alert) alerts.current.push(e.alert);
         if (e.outcome) outcomes.current.push(e.outcome);
       }
@@ -110,9 +107,9 @@ export function LiveOverlay({
       if (pollTests !== undefined) window.clearInterval(pollTests);
       window.clearInterval(show);
     };
-  }, [handle, testKey, web3, sound]);
+  }, [handle, testKey, sound]);
 
   const quest = world?.quests.find((q) => q.status === "Open") ?? null;
   const battle = world?.battles.find((b) => b.status === "Open" && !b.pointsMode) ?? null;
-  return <OverlayStage quest={quest} battle={battle} anchor={anchor} demo={false} alert={alert} outcome={outcome} tipQr={tipQr} web3={web3} />;
+  return <OverlayStage quest={quest} battle={battle} anchor={anchor} demo={false} alert={alert} outcome={outcome} tipQr={tipQr} />;
 }
