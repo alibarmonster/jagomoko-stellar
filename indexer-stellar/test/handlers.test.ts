@@ -526,7 +526,7 @@ describe("stellar: XLM tips and the zero account", () => {
             usdcTip,
             xlmTip,
             { contract: "SplitVault", event: "CreatorWithdrawn", block: block(5), params: { creatorId: 1n, to: streamer, asset: XLM, amount: 80n * STROOPS } },
-            { contract: "SplitVault", event: "TreasurySpent", block: block(6), params: { creatorId: 1n, to: alice, asset: XLM, amount: 15n * STROOPS } },
+            { contract: "SplitVault", event: "TreasurySpent", block: block(6), params: { creatorId: 1n, to: alice, asset: XLM, amount: 125_000_000n } },
             { contract: "SplitVault", event: "TreasurySpent", block: block(7), params: { creatorId: 1n, to: alice, asset: USDC, amount: 1_000_000n } },
           ],
         },
@@ -537,19 +537,19 @@ describe("stellar: XLM tips and the zero account", () => {
       creatorBalance: 8n * USD,
       creatorBalanceXlm: 0n,
       treasuryBalance: 500_000n,
-      treasuryBalanceXlm: 0n,
+      treasuryBalanceXlm: 25_000_000n, // 15 - 12.5 XLM
       communityBalanceXlm: 5n * STROOPS,
     });
     const flows = (await indexer.VaultFlow.getAll()).map((f) => [f.kind, f.asset, f.amount]);
     t.expect(flows).toEqual([
       ["CreatorWithdrawn", XLM, 80n * STROOPS],
-      ["TreasurySpent", XLM, 15n * STROOPS],
+      ["TreasurySpent", XLM, 125_000_000n],
       ["TreasurySpent", USDC, 1_000_000n],
     ]);
     // the feed's amount is USD: an XLM payout has none, so the XLM amount goes in the text
     const payouts = (await indexer.Activity.getAll()).filter((a) => a.kind === "TreasurySpent").map((a) => [a.amount, a.text]);
     t.expect(payouts).toEqual([
-      [0n, "Community treasury payout of 15 XLM"],
+      [0n, "Community treasury payout of 12.5 XLM"],
       [1_000_000n, "Community treasury payout"],
     ]);
 
