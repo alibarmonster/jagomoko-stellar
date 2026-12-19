@@ -27,6 +27,9 @@ const creator = (id: string, patch: Partial<Creator> = {}): Creator => ({
   treasuryYieldRealized: -5n,
   treasuryTargetBps: 0,
   communityBalance: 0n,
+  creatorBalanceXlm: 0n,
+  treasuryBalanceXlm: 0n,
+  communityBalanceXlm: 0n,
   totalReceived: 123_456_789_012_345_678_901_234_567_890n, // beyond 2^64: numeric keeps it exact
   tipCount: 0,
   createdAt: 1_700_000_000n,

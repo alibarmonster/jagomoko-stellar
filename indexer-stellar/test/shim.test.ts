@@ -10,6 +10,7 @@ import {
   type Address,
   type EvmEvent,
   type EvmOnEventContext,
+  type Protocol,
   type Quest,
 } from "envio";
 import { MemoryStore } from "../src/store/memory.js";
@@ -55,6 +56,17 @@ indexer.onEvent({ contract: "Demo", event: "Left" }, async ({ event, context }) 
 indexer.onEvent({ contract: "Demo", event: "Broken" }, async ({ context }) => {
   await bump(context, 100);
   throw new Error("handler blew up");
+});
+
+// rows that Postgres would refuse: a misspelled field, and a non-null field left out
+indexer.onEvent({ contract: "Demo", event: "Typo" }, async ({ context }) => {
+  await bump(context, 1);
+  context.Protocol.set({ id: "other", creators: 0, players: 0, totalVolume: 0n, totalTreasury: 0n, quests: 0, battles: 0, totalVolumn: 1n } as Protocol);
+});
+
+indexer.onEvent({ contract: "Demo", event: "Incomplete" }, async ({ context }) => {
+  await bump(context, 1);
+  context.Protocol.set({ id: "other", creators: 0, players: 0, totalVolume: 0n, totalTreasury: undefined, quests: 0, battles: 0 } as unknown as Protocol);
 });
 
 const joined = (player: Address, amount: bigint, number: number) =>
@@ -116,6 +128,27 @@ describe("envio shim", () => {
     t.expect(await ti.Activity.getAll()).toEqual([]);
   });
 
+  it("test_indexer_rejects_unknown_fields_like_postgres", async (t) => {
+    const ti = createTestIndexer();
+    await t.expect(ti.process({ chains: { 0: { simulate: [{ contract: "Demo", event: "Typo" }] } } })).rejects.toThrow("Protocol has no field totalVolumn");
+    t.expect(await ti.Protocol.getAll()).toEqual([]);
+  });
+
+  it("test_indexer_rejects_missing_non_null_fields_like_postgres", async (t) => {
+    const ti = createTestIndexer();
+    await t
+      .expect(ti.process({ chains: { 0: { simulate: [{ contract: "Demo", event: "Incomplete" }] } } }))
+      .rejects.toThrow('null value in column "totalTreasury" of relation "Protocol" violates not-null constraint');
+    t.expect(await ti.Protocol.getAll()).toEqual([]);
+
+    const store = new MemoryStore();
+    const tx = await store.begin();
+    t.expect(() => tx.set("Nope", { id: "1" })).toThrow("Unknown entity Nope");
+    tx.set("Moderator", { id: "1-G", creator_id: "1", account: "G" }); // enabled missing
+    await t.expect(tx.commit()).rejects.toThrow('null value in column "enabled" of relation "Moderator"');
+    t.expect(store.get("Moderator", "1-G")).toBeUndefined();
+  });
+
   it("unregistered_event_rejects_in_tests", async (t) => {
     const ti = createTestIndexer();
     await t.expect(ti.process({ chains: { 0: { simulate: [{ contract: "Demo", event: "Nope" }] } } })).rejects.toThrow("No handler registered for Demo.Nope");
@@ -132,7 +165,9 @@ describe("envio shim", () => {
   });
 
   it("registry_is_keyed_contract_dot_event_and_rejects_duplicates", (t) => {
-    t.expect([...registry().keys()]).toEqual(["Demo.Joined", "Demo.Left", "Demo.Broken"]);
+    // test/setup.ts registers the real handlers too
+    t.expect([...registry().keys()].filter((k) => k.startsWith("Demo."))).toEqual(["Demo.Joined", "Demo.Left", "Demo.Broken", "Demo.Typo", "Demo.Incomplete"]);
+    t.expect(registry().has("SplitVault.Deposited")).toBe(true);
     t.expect(() => indexer.onEvent({ contract: "Demo", event: "Left" }, () => undefined)).toThrow("A handler for Demo.Left is already registered");
   });
 

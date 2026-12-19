@@ -60,7 +60,7 @@ describe("ddlFromSchema", () => {
   it("every_entity_gets_a_table_with_exact_quoted_names", (t) => {
     const tables = ddl.flatMap((s) => [...s.matchAll(/^create table if not exists "(\w+)"/g)].map((m) => m[1]));
     t.expect(tables).toEqual([
-      "Protocol", "Creator", "Moderator", "Player", "Member", "PendingXP", "PendingSource", "XPEvent", "Deposit", "VaultFlow",
+      "Protocol", "Creator", "Moderator", "Player", "Member", "PendingXP", "XPEvent", "Deposit", "VaultFlow",
       "Quest", "Backing", "Battle", "Position", "JuryCase", "JuryVote", "JuryParams", "Proposal", "ProposalVote", "Bounty",
       "BountyFunding", "Clip", "ClipVote", "Activity",
     ]);

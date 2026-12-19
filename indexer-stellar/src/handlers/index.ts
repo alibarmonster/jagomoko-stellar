@@ -1,4 +1,10 @@
-// Handler entry point. main.ts imports this file; each handler module registers itself with
-// indexer.onEvent (from "envio", the shim) when imported. Add one `import "./<Contract>.js";` line
-// per handler module here (Task 14).
-export {};
+// Handler entry point, imported by main.ts and by test/setup.ts. Each module registers its handlers
+// with indexer.onEvent (from "envio", the shim) when imported.
+import "./CreatorRegistry.js";
+import "./Character.js";
+import "./SplitVault.js";
+import "./Jury.js";
+import "./QuestEscrow.js";
+import "./PredictionBattle.js";
+import "./CommunityTreasury.js";
+import "./ClipBoard.js";

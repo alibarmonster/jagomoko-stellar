@@ -4,6 +4,7 @@ import type pg from "pg";
 import { parseSchema, type Column, type EntityModel } from "../schema.js";
 import { ddlFromSchema, quote } from "./ddl.js";
 import { BufferedTx, type Backend, type Cursor, type Row, type Store, type Tx, type Write } from "./tx.js";
+import { RowChecker } from "./validate.js";
 
 export type { Cursor, Row, Store, Tx } from "./tx.js";
 
@@ -52,16 +53,18 @@ export const META_DDL: readonly string[] = [
 /** The worker's own tables, besides the entities. */
 export const WORKER_TABLES: readonly string[] = ["_cursor", "chain_metadata", "_meta"];
 
-type Table = { model: EntityModel; byName: Map<string, Column>; select: string; upsert: string; remove: string };
+type Table = { model: EntityModel; select: string; upsert: string; remove: string };
 
 export class PgStore implements Store {
   private readonly tables = new Map<string, Table>();
+  private readonly checker: RowChecker;
 
   constructor(
     private readonly db: SqlDb,
     private readonly sdl: string,
   ) {
     for (const model of parseSchema(sdl).entities) this.tables.set(model.name, table(model));
+    this.checker = new RowChecker(sdl);
   }
 
   /** Creates any missing tables and indexes (safe to run on every start). */
@@ -72,10 +75,8 @@ export class PgStore implements Store {
   async begin(): Promise<Tx> {
     const backend: Backend = {
       load: (entity, id) => this.load(entity, id),
-      check: (entity, row) => {
-        const t = this.table(entity);
-        for (const key of Object.keys(row)) if (!t.byName.has(key)) throw new Error(`${entity} has no field ${key}`);
-      },
+      // NOT NULL is left to Postgres, at commit
+      check: (entity, row) => this.checker.checkFields(entity, row),
       apply: (writes, cursor) => this.apply(writes, cursor),
     };
     return new BufferedTx(backend);
@@ -152,7 +153,6 @@ function table(model: EntityModel): Table {
   const updates = cols.filter((c) => c !== `"id"`).map((c) => `${c} = excluded.${c}`);
   return {
     model,
-    byName: new Map(model.columns.map((c) => [c.name, c])),
     select: `select * from ${name} where "id" = $1`,
     upsert:
       `insert into ${name} (${cols.join(", ")}) values (${cols.map((_, i) => `$${i + 1}`).join(", ")}) ` +

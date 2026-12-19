@@ -41,6 +41,9 @@ export type Creator = {
   readonly treasuryYieldRealized: bigint;
   readonly treasuryTargetBps: number;
   readonly communityBalance: bigint;
+  readonly creatorBalanceXlm: bigint;
+  readonly treasuryBalanceXlm: bigint;
+  readonly communityBalanceXlm: bigint;
   readonly totalReceived: bigint;
   readonly tipCount: number;
   readonly createdAt: bigint;
@@ -91,12 +94,6 @@ export type PendingXP = {
   readonly amount: bigint;
 };
 
-export type PendingSource = {
-  readonly id: string;
-  readonly srcEid: number;
-  readonly guid: string;
-};
-
 export type XPEvent = {
   readonly id: string;
   readonly player_id: string;
@@ -110,7 +107,9 @@ export type Deposit = {
   readonly id: string;
   readonly creator_id: string;
   readonly from: string;
+  readonly asset: string;
   readonly amount: bigint;
+  readonly usdValue: bigint;
   readonly creatorCut: bigint;
   readonly treasuryCut: bigint;
   readonly communityCut: bigint;
@@ -127,6 +126,7 @@ export type VaultFlow = {
   readonly creator_id: string;
   readonly kind: FlowKind;
   readonly account: string;
+  readonly asset: string;
   readonly amount: bigint;
   readonly reason: string;
   readonly timestamp: bigint;
@@ -239,6 +239,7 @@ export type Proposal = {
   readonly proposer: string;
   readonly kind: ProposalKind;
   readonly recipient: string;
+  readonly asset: string | undefined;
   readonly amount: bigint;
   readonly description: string;
   readonly endsAt: bigint;
@@ -329,7 +330,6 @@ export type Entities = {
   readonly Player: Player;
   readonly Member: Member;
   readonly PendingXP: PendingXP;
-  readonly PendingSource: PendingSource;
   readonly XPEvent: XPEvent;
   readonly Deposit: Deposit;
   readonly VaultFlow: VaultFlow;
@@ -356,7 +356,6 @@ export const ENTITY_NAMES = [
   "Player",
   "Member",
   "PendingXP",
-  "PendingSource",
   "XPEvent",
   "Deposit",
   "VaultFlow",

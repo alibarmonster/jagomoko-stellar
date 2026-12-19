@@ -5,7 +5,10 @@
 #   memos, questions, descriptions, proof links) is attacker-controlled. They
 #   are sanitized in src/lib/sanitize.ts before being stored; `*Url` fields are
 #   only ever set to a validated http(s) URL, never to the raw input.
-# - Amounts are BigInt (token base units, 6 decimals) — never floats.
+# - Amounts are BigInt in token base units — never floats. USDC (mock_usdc) and USD values have 6
+#   decimals; XLM amounts are stroops (7 decimals) and always sit next to their asset or in a *Xlm
+#   field. Totals across assets (totalReceived, totalVolume, totalTipped) are USD (6 decimals).
+# - Addresses are Stellar strkeys: G… accounts and C… contracts.
 # - Balances/XP mirror authoritative on-chain values from events instead of
 #   being re-derived, so the index cannot drift from the contracts.
 
@@ -62,7 +65,7 @@ enum ActivityKind {
   CreatorJoined
   CharacterMinted
   Tip
-  TipBounced # a cross-chain tip that could not be credited (refunded on Monad, or held back)
+  TipBounced # EVM cross-chain tips only; never written on Stellar
   QuestCreated
   QuestBacked
   QuestProposed
@@ -109,8 +112,8 @@ type Protocol {
   id: ID! # "global"
   creators: Int!
   players: Int!
-  totalVolume: BigInt! # all tips + quest pools routed through the vault
-  totalTreasury: BigInt! # all value that ever reached community treasuries
+  totalVolume: BigInt! # USD value of all tips + quest pools routed through the vault
+  totalTreasury: BigInt! # USD value of everything that ever reached community treasuries
   quests: Int!
   battles: Int!
 }
@@ -128,14 +131,18 @@ type Creator {
   pendingTreasuryBps: Int
   pendingCommunityBps: Int
   pendingEffectiveAt: BigInt
-  creatorBalance: BigInt!
-  treasuryBalance: BigInt! # the LIQUID part; add the invested part (live: SplitVault.investedValue) for the total
+  creatorBalance: BigInt! # USDC
+  treasuryBalance: BigInt! # USDC, the LIQUID part; add the invested part (live: SplitVault.invested_value) for the total
   treasuryShares: BigInt! # strategy shares held for the treasury
   treasuryInvestedCost: BigInt! # what those shares cost, net of what was redeemed
   treasuryYieldRealized: BigInt! # yield banked by pulling money back out (negative = a loss)
   treasuryTargetBps: Int! # the share of the treasury the community wants invested
-  communityBalance: BigInt!
-  totalReceived: BigInt!
+  communityBalance: BigInt! # USDC
+  # the same buckets for XLM tips, in stroops (XLM is never invested)
+  creatorBalanceXlm: BigInt!
+  treasuryBalanceXlm: BigInt!
+  communityBalanceXlm: BigInt!
+  totalReceived: BigInt! # USD value of every tip, whatever the asset
   tipCount: Int!
   createdAt: BigInt!
   # the guild: viewers who supported this creator (see src/lib/guild.ts)
@@ -160,14 +167,14 @@ type Moderator {
 }
 
 type Player {
-  id: ID! # address (checksummed)
+  id: ID! # address (G… or C…)
   tokenId: BigInt!
   role: Role!
   name: String!
   nameSanitized: Boolean!
   xp: BigInt! @index
   level: Int!
-  totalTipped: BigInt!
+  totalTipped: BigInt! # USD
   totalBacked: BigInt!
   totalWon: BigInt!
   battlesWon: Int!
@@ -188,7 +195,7 @@ type Member @index(fields: ["creator", ["guildXp", "DESC"]]) {
   creator: Creator!
   player: Player!
   guildXp: BigInt! # XP earned through this guild's actions (jury XP stays global), so it never drops
-  totalTipped: BigInt! # named tips only
+  totalTipped: BigInt! # named tips only, USD
   totalBacked: BigInt!
   totalPicked: BigInt! # stakes in prediction battles
   actions: Int!
@@ -201,14 +208,6 @@ type Member @index(fields: ["creator", ["guildXp", "DESC"]]) {
 type PendingXP {
   id: ID! # block-txHash-player
   amount: BigInt!
-}
-
-# A cross-chain tip announced by TipReceiver.CrossChainTip, waiting for the SplitVault Deposited
-# event of the same transaction to pick it up (same pattern as PendingXP).
-type PendingSource {
-  id: ID! # block-txHash-donor
-  srcEid: Int!
-  guid: String!
 }
 
 type XPEvent {
@@ -224,14 +223,16 @@ type Deposit {
   id: ID!
   creator: Creator!
   from: String! @index
-  amount: BigInt!
+  asset: String! # the token contract (C…): mock USDC or the native XLM asset contract
+  amount: BigInt! # in `asset` units, like the cuts
+  usdValue: BigInt! # USD, 6 decimals (= amount for USDC; priced by Reflector for XLM)
   creatorCut: BigInt!
   treasuryCut: BigInt!
   communityCut: BigInt!
   memo: String!
   # the tipper chose to hide their name (the account is still public on chain)
   anonymous: Boolean!
-  # paid on another chain and delivered by LayerZero: the source endpoint id (40161 = Sepolia)
+  # EVM cross-chain tips only (LayerZero endpoint id and guid); always null on Stellar
   via: Int
   lzGuid: String @index
   timestamp: BigInt! @index
@@ -243,6 +244,7 @@ type VaultFlow {
   creator: Creator!
   kind: FlowKind!
   account: String!
+  asset: String! # the token contract (C…) `amount` is in
   amount: BigInt!
   reason: String!
   timestamp: BigInt!
@@ -357,8 +359,9 @@ type Proposal {
   creator: Creator!
   proposer: String! @index
   kind: ProposalKind! @index
-  recipient: String! # zero address for an allocation
-  amount: BigInt! # tokens for a spend, basis points for an allocation
+  recipient: String! # the zero account (GAAA…WHF) for an allocation
+  asset: String # the token contract (C…) a spend pays out (USDC for an allocation)
+  amount: BigInt! # `asset` units for a spend, basis points for an allocation
   description: String!
   endsAt: BigInt!
   forWeight: BigInt!
@@ -440,12 +443,12 @@ type Activity @index(fields: ["creator", ["timestamp", "DESC"]]) {
   creator: Creator
   actor: String!
   kind: ActivityKind!
-  amount: BigInt!
-  refId: String!
+  amount: BigInt! # USD/USDC, 6 decimals (a vote's weight for ProposalVoted); 0 if it has no USD value, e.g. an XLM payout
+  refId: String! # for a Tip, the Deposit id (its asset and native amount)
   text: String! # sanitized
-  # an anonymous tip: `actor` is the zero address so no screen can show who it was
+  # an anonymous tip: `actor` is the zero account (GAAA…WHF) so no screen can show who it was
   anonymous: Boolean!
-  # a tip paid on another chain: the LayerZero endpoint id it came from
+  # EVM cross-chain tips only; always null on Stellar
   via: Int
   timestamp: BigInt! @index
   txHash: String!

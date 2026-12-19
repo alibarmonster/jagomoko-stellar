@@ -1,15 +1,29 @@
-// In-memory entity storage behind the same Tx as PgStore, for createTestIndexer().
+// In-memory entity storage behind the same Tx as PgStore, for createTestIndexer(). Rows are checked
+// against schema.graphql the way PgStore and Postgres check them (src/store/validate.ts).
+import { readFileSync } from "node:fs";
 import { BufferedTx, type Row, type Store, type Tx } from "./tx.js";
+import { RowChecker } from "./validate.js";
+
+const SCHEMA = new URL("../../schema.graphql", import.meta.url);
+let defaultChecker: RowChecker | undefined;
 
 export class MemoryStore implements Store {
   private readonly rows = new Map<string, Map<string, Row>>();
+  private readonly checker: RowChecker;
+
+  /** `sdl` defaults to the package's schema.graphql. */
+  constructor(sdl?: string) {
+    this.checker = sdl === undefined ? (defaultChecker ??= new RowChecker(readFileSync(SCHEMA, "utf8"))) : new RowChecker(sdl);
+  }
 
   async begin(): Promise<Tx> {
     return new BufferedTx({
       load: async (entity, id) => this.get(entity, id),
-      check: () => undefined,
+      check: (entity, row) => this.checker.checkFields(entity, row),
       // the test indexer has no RPC cursor to keep
       apply: async (writes) => {
+        // like the single SQL transaction in PgStore: one bad row and nothing is written
+        for (const w of writes) if (w.row) this.checker.checkNotNull(w.entity, w.row);
         for (const w of writes) {
           if (w.row) this.put(w.entity, w.row);
           else this.rows.get(w.entity)?.delete(w.id);

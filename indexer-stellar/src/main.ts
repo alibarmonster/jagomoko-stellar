@@ -12,7 +12,7 @@ import pg from "pg";
 import { chainConfig, indexedContracts, loadDeployment } from "./deployment.js";
 import { trackAll } from "./hasura.js";
 import { runOnce } from "./rpc/poller.js";
-import { indexer } from "./shim/envio.js";
+import { indexer, registry } from "./shim/envio.js";
 import { DEFAULT_SNAPSHOT_PATH, loadSnapshotIfEmpty } from "./snapshot.js";
 import { PgStore, poolDb } from "./store/pg.js";
 
@@ -46,6 +46,11 @@ async function waitForHasura(url: string): Promise<void> {
 }
 
 async function main() {
+  // the handlers import "envio" (tsconfig paths) and the poller this file's shim: if those ever
+  // resolved to two module instances, every event would be skipped as having no handler
+  const handlers = registry().size;
+  if (handlers === 0) throw new Error("no event handlers registered");
+  console.info(`${handlers} event handlers registered`);
   const deployment = loadDeployment();
   const contracts = indexedContracts(deployment);
   const rpcUrl = process.env.RPC_URL || "https://soroban-testnet.stellar.org";
