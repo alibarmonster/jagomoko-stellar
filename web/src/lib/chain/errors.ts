@@ -111,8 +111,12 @@ const BY_TEXT: [RegExp, string][] = [
   [/NotSupportedError|webauthn is not supported|PublicKeyCredential is not defined/i, "This browser can't use passkeys. Try Chrome, Safari or Edge."],
   [/invalid (email )?(verification |login )?code|incorrect (verification )?code|code (is )?(invalid|incorrect|expired)|too many attempts/i, "That code isn't right, or it expired. Check it and try again."],
   [/rate limit|too many requests|\b429\b/i, "Slow down a little, then try again."],
-  // the relayer (OpenZeppelin Channels) pays the fee
-  [/\brelay|channels?\b|insufficient ?fee|tx_?insufficient_?fee|sponsor|daily limit|quota/i, "We couldn't cover the network fee just now. Try again in a moment."],
+  // Channels took the transaction but stopped waiting for it: it may still land, so no blind retry
+  [/it may still submit|WAIT_TIMEOUT/i, "This is taking longer than usual. Check again in a minute before you try again."],
+  // Channels' pool is busy, or the signature would expire before it could be sent: a retry fixes both
+  [/too many transactions queued|POOL_CAPACITY|signatureExpirationLedger too close/i, "That didn't go through. Try again in a moment."],
+  // the relay (/api/relay, lib/server/relay-proxy.ts) and OpenZeppelin Channels behind it pay the fee
+  [/\brelay|\bchannels?\b|insufficient ?fee|tx_?insufficient_?fee|sponsor|daily limit|quota|exceeds remaining budget|FEE_LIMIT_EXCEEDED/i, "We couldn't cover the network fee just now. Try again in a moment."],
   [/tx_?bad_?seq|tx_?too_?late|tx_?too_?early|already known|try_again_later|TRY_AGAIN_LATER/i, "That didn't go through. Try again in a moment."],
   [/failed to fetch|networkerror|network request failed|timed? ?out|offline|ECONN|socket hang up|ENOTFOUND/i, "Can't reach the network. Check your connection and try again."],
   [/not (yet )?deployed/i, "This isn't switched on yet."],

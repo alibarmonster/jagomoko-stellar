@@ -43,6 +43,12 @@ describe("friendlyError: contract errors, per contract", () => {
     expect(friendlyError(nested)).toBe("Practice gold is on cooldown. You can claim more in about an hour.");
   });
 
+  it("prefers the origin contract in the text over the contractId a submission is tagged with", () => {
+    // send() tags a failed submission with the contract it called (the vault); the log names the XLM token
+    const e = Object.assign(new Error(simulationError(10, CONTRACTS.xlm, CONTRACTS.vault, "tip_xlm")), { contractId: CONTRACTS.vault });
+    expect(friendlyError(e)).toBe("You need more XLM for that.");
+  });
+
   it("explains the resolver and common codes every contract shares", () => {
     expect(friendlyError(new Error(simulationError(4, CONTRACTS.quests)))).toBe("The dispute window is still open. Try again when it ends.");
     expect(friendlyError(new Error(simulationError(5, CONTRACTS.battles)))).toBe("The window to dispute this has closed.");
@@ -95,6 +101,28 @@ describe("friendlyError: passkeys, relay and network", () => {
     expect(friendlyError(new Error("relay: 503 Service Unavailable"))).toBe(expected);
     expect(friendlyError(new Error("Channels: no channel account available"))).toBe(expected);
     expect(friendlyError(new Error("txInsufficientFee"))).toBe(expected);
+  });
+
+  it("knows the real Channels and relay failures", () => {
+    const fee = "We couldn't cover the network fee just now. Try again in a moment.";
+    // lib/server/relay-proxy.ts messages and the Channels plugin's own (dist/plugin/fee-tracking.js, pool.js, submit.js)
+    expect(friendlyError(new Error("The fee relay is not configured on this server (CHANNELS_API_KEY is not set)"))).toBe(fee);
+    expect(friendlyError(new Error("The fee relay refused this server's credentials"))).toBe(fee);
+    expect(friendlyError(new Error("Not covered by the relay: the invocation calls usd.transfer"))).toBe(fee);
+    expect(friendlyError(new Error("Transaction fee (120 stroops) exceeds remaining budget (5 stroops). Consumed: 9/10 stroops."))).toBe(fee);
+    expect(friendlyError(new Error("Too many transactions queued. Please try again later"))).toBe("That didn't go through. Try again in a moment.");
+    expect(friendlyError(new Error("Auth entry signatureExpirationLedger too close to current ledger (expires in 3 ledgers, minimum 10 required)"))).toBe(
+      "That didn't go through. Try again in a moment.",
+    );
+    expect(friendlyError(new Error("Transaction wait timeout. It may still submit."))).toBe(
+      "This is taking longer than usual. Check again in a minute before you try again.",
+    );
+    expect(friendlyError(new Error("Rate limit exceeded for this account"))).toBe("Slow down a little, then try again.");
+  });
+
+  it("matches the word channel only as a word", () => {
+    expect(friendlyError(new Error("exchannels misconfigured"))).toBe(GENERIC_ERROR);
+    expect(friendlyError(new Error("no channel account available"))).toBe("We couldn't cover the network fee just now. Try again in a moment.");
   });
 
   it("asks for a retry when the transaction lost a race", () => {

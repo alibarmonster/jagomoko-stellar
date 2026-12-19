@@ -8,6 +8,7 @@ import { profileStore } from "./profiles";
 import { OverlayTestQueue, RedisTestQueue } from "./overlay-tests";
 import { kvConfigured } from "./kv";
 import { RateLimiter } from "./ratelimit";
+import type { RelayContext } from "./relay-proxy";
 
 /**
  * Server-only wiring for the /api routes: environment, limiters and the upstream calls. Secrets are
@@ -16,6 +17,9 @@ import { RateLimiter } from "./ratelimit";
 
 type Limiters = {
   data?: RateLimiter;
+  relayClient?: RateLimiter;
+  relayAccount?: RateLimiter;
+  relayDeploys?: RateLimiter;
   profileWrites?: RateLimiter;
   profileReads?: RateLimiter;
 };
@@ -94,6 +98,15 @@ export function profileDeps(): ProfileDeps {
     reads: l.profileReads,
     network: NETWORK_PASSPHRASE,
   };
+}
+
+/** Budgets for /api/relay, whose fees Channels pays for us. */
+export function relayLimits(): RelayContext["limits"] {
+  const l = limiters();
+  l.relayClient ??= new RateLimiter(30, 60_000); // sponsored transactions per visitor per minute
+  l.relayAccount ??= new RateLimiter(20, 60_000); // per smart account per minute
+  l.relayDeploys ??= new RateLimiter(5, 60 * 60_000); // new passkey wallets per visitor per hour
+  return { byClient: l.relayClient, byAccount: l.relayAccount, deploys: l.relayDeploys };
 }
 
 /** Per-visitor limiter for the live-data routes. */
