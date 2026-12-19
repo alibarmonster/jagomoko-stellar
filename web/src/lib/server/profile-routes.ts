@@ -1,7 +1,7 @@
 import { isStellarAddress } from "../chain/address";
 import { checkName, nameKey, PROFILE_MESSAGE_TTL_MS, profileMessage } from "../profile/name";
 import { clientKey, readBody } from "./jsonrpc";
-import { registerPasskey, type PasskeyStore } from "./passkeys";
+import { registerPasskey, type PasskeyStore, type WalletSigners } from "./passkeys";
 import type { ProfileStore } from "./profiles";
 import type { RateLimiter } from "./ratelimit";
 
@@ -25,6 +25,8 @@ export interface ProfileDeps {
   reads: RateLimiter;
   /** which passkey signs for which account */
   passkeys: PasskeyStore;
+  /** a wallet's passkey signers on chain, null before it is deployed (walletPasskeySigners in production) */
+  walletSigners: WalletSigners;
   /** passkey registrations, per client */
   registrations: RateLimiter;
   /** the network passphrase, part of the signed message */
@@ -118,7 +120,7 @@ export async function handlePasskeyPost(request: Request, deps: ProfileDeps): Pr
   }
   let result;
   try {
-    result = await registerPasskey(body, deps.passkeys);
+    result = await registerPasskey(body, deps.passkeys, deps.walletSigners);
   } catch {
     return problem(503, "We couldn't save your passkey right now. Try again.");
   }

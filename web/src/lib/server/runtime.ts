@@ -4,7 +4,7 @@ import { NETWORK_PASSPHRASE, RPC_URL } from "../chain/config";
 import { handleTaken, indexerConfigured } from "../data/indexer";
 import type { OverlayDeps } from "./overlay-routes";
 import type { ProfileDeps } from "./profile-routes";
-import { passkeyStore, verifyProfileSignature } from "./passkeys";
+import { passkeyStore, verifyProfileSignature, walletPasskeySigners } from "./passkeys";
 import { profileStore } from "./profiles";
 import { OverlayTestQueue, RedisTestQueue } from "./overlay-tests";
 import { kvConfigured } from "./kv";
@@ -106,12 +106,14 @@ export function profileDeps(request: Request): ProfileDeps {
   const passkeys = passkeyStore();
   const origins = siteOrigins(request);
   return {
-    verifySignature: (address, message, signature) => verifyProfileSignature(address, message, signature, { store: passkeys, origins }),
+    verifySignature: (address, message, signature) =>
+      verifyProfileSignature(address, message, signature, { store: passkeys, origins, signers: walletPasskeySigners }),
     isGuildHandle: (key) => (indexerConfigured() ? handleTaken(key) : Promise.resolve(false)),
     store: profileStore(),
     writes: l.profileWrites,
     reads: l.profileReads,
     passkeys,
+    walletSigners: walletPasskeySigners,
     registrations: l.passkeyRegistrations,
     network: NETWORK_PASSPHRASE,
   };

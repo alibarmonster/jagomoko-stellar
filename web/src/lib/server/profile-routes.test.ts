@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { EMPTY_NAME_BOOK, profileMessage } from "../profile/name";
-import { deriveWalletAddress, toBase64Url } from "../wallet/kit-config";
+import { deriveWalletAddress, fromBase64Url, toBase64Url } from "../wallet/kit-config";
 import { MemoryPasskeyStore } from "./passkeys";
 import { handlePasskeyPost, handleProfileGet, handleProfilePost, type ProfileDeps } from "./profile-routes";
 import type { ClaimResult, Profile, ProfileStore } from "./profiles";
@@ -38,6 +38,7 @@ function setup(over: Partial<ProfileDeps> = {}) {
     writes: new RateLimiter(10, 60_000, () => NOW),
     reads: new RateLimiter(10, 60_000, () => NOW),
     passkeys: new MemoryPasskeyStore(),
+    walletSigners: async () => null, // not deployed yet, unless a test says otherwise
     registrations: new RateLimiter(10, 60_000, () => NOW),
     network: NETWORK,
     now: () => NOW,
@@ -150,6 +151,19 @@ describe("POST /api/profile/passkey", () => {
     const { deps } = setup();
     expect((await handlePasskeyPost(post({ ...body, address: ALICE }, "/api/profile/passkey"), deps)).status).toBe(400);
     expect((await handlePasskeyPost(post("{oops", "/api/profile/passkey"), deps)).status).toBe(400);
+  });
+
+  it("once the wallet is deployed, files only its on-chain signer (403 otherwise)", async () => {
+    const onChain = new Uint8Array([...fromBase64Url(publicKey), ...credential]);
+    const { deps } = setup({ walletSigners: async () => [onChain] });
+    const other = { ...body, publicKey: toBase64Url(new Uint8Array([4, ...new Uint8Array(64).fill(8)])) };
+    expect((await handlePasskeyPost(post(other, "/api/profile/passkey"), deps)).status).toBe(403);
+    expect((await handlePasskeyPost(post(body, "/api/profile/passkey"), deps)).status).toBe(201);
+  });
+
+  it("says so when the chain cannot be read", async () => {
+    const { deps } = setup({ walletSigners: async () => Promise.reject(new Error("rpc down")) });
+    expect((await handlePasskeyPost(post(body, "/api/profile/passkey"), deps)).status).toBe(503);
   });
 
   it("limits registrations per client", async () => {

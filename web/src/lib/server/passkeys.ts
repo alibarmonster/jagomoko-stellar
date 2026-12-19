@@ -1,15 +1,23 @@
-import { hash, StrKey } from "@stellar/stellar-sdk";
+import { Address, Contract, hash, nativeToScVal, rpc, StrKey } from "@stellar/stellar-sdk";
 import { verifyAuthenticationResponse, type AuthenticationResponseJSON } from "@simplewebauthn/server";
 import { isoCBOR } from "@simplewebauthn/server/helpers";
-import { deriveWalletAddress, fromBase64Url, toBase64Url } from "../wallet/kit-config";
+import { RPC_URL } from "../chain/config";
+import { readContractValue } from "../chain/reads";
+import { deriveWalletAddress, fromBase64Url, toBase64Url, WEBAUTHN_VERIFIER_ADDRESS } from "../wallet/kit-config";
 import { kv, kvConfigured } from "./kv";
 
 /**
  * Which passkey signs for which smart account, so /api/profile can check a name change without a
- * transaction. The browser registers its passkey's public key right after it creates (or signs in to)
- * a wallet, and the first key registered for an account is the one kept: trust on first use. The
- * address must be the one smart-account-kit derives from the credential id, so a key can only be
- * filed under the wallet that passkey would deploy; but whoever registers first for that address wins.
+ * transaction. The chain is the authority: the wallet's signer key data (public key ‖ credential id)
+ * is in its default context rule, which is where smart-account-kit itself checks ownership on connect
+ * (dist/kit/wallet-ops.js: readContextRule(contractId, 0), then signerMatchesCredential).
+ *
+ *  - Once the wallet is deployed, a key is filed only if it is that on-chain signer, and it replaces
+ *    whatever was filed before: a bot that read the credential id from the deploy cannot file its key.
+ *  - Before the deploy lands (the browser registers first, while the credential id is still private to
+ *    it), the first key for the address the credential derives is filed.
+ *  - A signature is accepted only when the filed key is the wallet's signer on chain at that moment, so
+ *    a key filed before the deploy that the chain does not confirm never signs anything.
  */
 
 export interface PasskeyRecord {
@@ -23,7 +31,12 @@ export interface PasskeyStore {
   get(address: string): Promise<PasskeyRecord | null>;
   /** Files the record unless the account already has one. True when this call filed it. */
   setIfAbsent(address: string, record: PasskeyRecord): Promise<boolean>;
+  /** Files the record, replacing any other (only for a key the chain confirmed). */
+  set(address: string, record: PasskeyRecord): Promise<void>;
 }
+
+/** The passkey signers' key data (public key ‖ credential id) of a wallet, or null when it is not deployed. */
+export type WalletSigners = (address: string) => Promise<Uint8Array[] | null>;
 
 const keyOf = (address: string) => `passkey:${address.toUpperCase()}`;
 
@@ -38,6 +51,9 @@ export class MemoryPasskeyStore implements PasskeyStore {
     this.records.set(keyOf(address), record);
     return true;
   }
+  async set(address: string, record: PasskeyRecord) {
+    this.records.set(keyOf(address), record);
+  }
 }
 
 /** Upstash Redis (lib/server/kv.ts): `passkey:<C-address>`, set with NX so the first key stays. */
@@ -49,7 +65,37 @@ export class RedisPasskeyStore implements PasskeyStore {
   async setIfAbsent(address: string, record: PasskeyRecord) {
     return (await kv<string | null>(["SET", keyOf(address), JSON.stringify(record), "NX"])) === "OK";
   }
+  async set(address: string, record: PasskeyRecord) {
+    await kv(["SET", keyOf(address), JSON.stringify(record)]);
+  }
 }
+
+let server: rpc.Server | undefined;
+
+/**
+ * The wallet's passkey signers from the chain: null when its contract instance does not exist yet,
+ * else the key data of every External signer on our WebAuthn verifier in context rule 0 (the rule the
+ * kit's constructor fills and checks on connect). Throws when the RPC cannot be read.
+ */
+export async function walletPasskeySigners(address: string): Promise<Uint8Array[] | null> {
+  server ??= new rpc.Server(RPC_URL);
+  const instance = await server.getLedgerEntries(new Contract(address).getFootprint());
+  if (instance.entries.length === 0) return null;
+  const rule = await readContractValue(address, "get_context_rule", [nativeToScVal(0, { type: "u32" })]);
+  const signers = rule.type === "scvMap" ? rule.map?.find((e) => e.key.type === "scvSymbol" && e.key.sym.toString() === "signers")?.val : undefined;
+  const keys: Uint8Array[] = [];
+  for (const signer of signers?.type === "scvVec" ? (signers.vec ?? []) : []) {
+    const [tag, verifier, keyData] = signer.type === "scvVec" ? (signer.vec ?? []) : [];
+    if (tag?.type !== "scvSymbol" || tag.sym.toString() !== "External") continue;
+    if (verifier?.type !== "scvAddress" || Address.fromScAddress(verifier.address).toString() !== WEBAUTHN_VERIFIER_ADDRESS) continue;
+    if (keyData?.type === "scvBytes") keys.push(keyData.bytes.toBytes());
+  }
+  return keys;
+}
+
+const sameBytes = (a: Uint8Array, b: Uint8Array) => a.length === b.length && a.every((v, i) => v === b[i]);
+const keyDataOf = (record: PasskeyRecord) => new Uint8Array([...fromBase64Url(record.publicKey), ...fromBase64Url(record.credentialId)]);
+const onChain = (keys: Uint8Array[], record: PasskeyRecord) => keys.some((k) => sameBytes(k, keyDataOf(record)));
 
 const g = globalThis as typeof globalThis & { __jagomokoPasskeys?: PasskeyStore };
 export function passkeyStore(): PasskeyStore {
@@ -57,10 +103,10 @@ export function passkeyStore(): PasskeyStore {
   return g.__jagomokoPasskeys;
 }
 
-export type Registration = { ok: true; created: boolean } | { ok: false; status: 400 | 409; error: string };
+export type Registration = { ok: true; created: boolean } | { ok: false; status: 400 | 403 | 409; error: string };
 
-/** Checks and files a passkey for an account (see the note at the top on trust on first use). */
-export async function registerPasskey(body: unknown, store: PasskeyStore): Promise<Registration> {
+/** Checks and files a passkey for an account (see the note at the top). Throws when the chain cannot be read. */
+export async function registerPasskey(body: unknown, store: PasskeyStore, signers: WalletSigners): Promise<Registration> {
   const { address, credentialId, publicKey } = (body && typeof body === "object" ? body : {}) as Record<string, unknown>;
   if (typeof address !== "string" || !StrKey.isValidContract(address)) return { ok: false, status: 400, error: "That is not an account address." };
   if (typeof credentialId !== "string" || typeof publicKey !== "string" || credentialId.length > 1_400 || publicKey.length > 200) {
@@ -78,9 +124,19 @@ export async function registerPasskey(body: unknown, store: PasskeyStore): Promi
   if (deriveWalletAddress(id) !== address) return { ok: false, status: 400, error: "That passkey does not belong to this account." };
 
   const record = { credentialId: toBase64Url(id), publicKey: toBase64Url(key) };
+  const same = (r: PasskeyRecord | null) => r !== null && r.credentialId === record.credentialId && r.publicKey === record.publicKey;
+
+  const keys = await signers(address);
+  if (keys !== null) {
+    // deployed: the chain decides, and its signer replaces anything filed before
+    if (!onChain(keys, record)) return { ok: false, status: 403, error: "That passkey is not this account's signer." };
+    if (same(await store.get(address))) return { ok: true, created: false };
+    await store.set(address, record);
+    return { ok: true, created: true };
+  }
+  // not deployed yet: first come, until the chain says otherwise
   if (await store.setIfAbsent(address, record)) return { ok: true, created: true };
-  const existing = await store.get(address);
-  if (existing && existing.credentialId === record.credentialId && existing.publicKey === record.publicKey) return { ok: true, created: false };
+  if (same(await store.get(address))) return { ok: true, created: false };
   return { ok: false, status: 409, error: "This account already has a passkey on file." };
 }
 
@@ -100,13 +156,16 @@ function coseKey(raw: Uint8Array): Uint8Array<ArrayBuffer> {
 
 export interface SignatureContext {
   store: PasskeyStore;
+  /** the wallet's signers on chain (walletPasskeySigners in production) */
+  signers: WalletSigners;
   /** the site's origins the passkey may have signed on (https://host[:port]) */
   origins: string[];
 }
 
 /**
  * True if `signature` (the JSON WebAuthn assertion from the wallet's signMessage) was made over
- * sha256(message) by the passkey filed for `address`, on one of our origins, with user verification.
+ * sha256(message) by the passkey filed for `address`, on one of our origins, with user verification,
+ * and that passkey is the wallet's signer on chain. Throws when the chain cannot be read.
  * The signature counter is not tracked (synced passkeys report 0); the signed message carries its own
  * time and the profile store refuses anything not newer than the last change.
  */
@@ -120,6 +179,8 @@ export async function verifyProfileSignature(address: string, message: string, s
     return false;
   }
   if (!response || typeof response !== "object" || response.id !== record.credentialId || response.rawId !== record.credentialId) return false;
+  const keys = await ctx.signers(address);
+  if (keys === null || !onChain(keys, record)) return false;
   try {
     const { verified } = await verifyAuthenticationResponse({
       response,

@@ -21,6 +21,11 @@ const rpcServer = () => (server ??= new rpc.Server(RPC_URL));
  * simulation throws its error text, tagged with `contractId` so friendlyError can name the error.
  */
 export async function readContract<T>(contract: string, method: string, args: xdr.ScVal[]): Promise<T> {
+  return scValToNative(await readContractValue(contract, method, args)) as T;
+}
+
+/** `readContract`, returning the raw ScVal (for values scValToNative would flatten, such as enums). */
+export async function readContractValue(contract: string, method: string, args: xdr.ScVal[]): Promise<xdr.ScVal> {
   const tx = new TransactionBuilder(new Account(ZERO_ADDRESS, "0"), { fee: BASE_FEE, networkPassphrase: NETWORK_PASSPHRASE })
     .addOperation(new Contract(contract).call(method, ...args))
     .setTimeout(TimeoutInfinite)
@@ -28,7 +33,7 @@ export async function readContract<T>(contract: string, method: string, args: xd
   const sim = await rpcServer().simulateTransaction(tx);
   if (rpc.Api.isSimulationError(sim)) throw Object.assign(new Error(sim.error), { contractId: contract });
   if (!sim.result) throw Object.assign(new Error(`${method}: the simulation returned no result`), { contractId: contract });
-  return scValToNative(sim.result.retval) as T;
+  return sim.result.retval;
 }
 
 const address = (a: string) => new Address(a).toScVal();
