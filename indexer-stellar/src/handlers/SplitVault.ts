@@ -2,7 +2,7 @@ import { indexer } from "envio";
 import { cleanText, LIMITS } from "../lib/sanitize.js";
 import { readTipMemo } from "../lib/tip-memo.js";
 import { creditGuild, takeXP } from "../lib/guild.js";
-import { assetOf, formatXlm, USDC_ASSET, XLM_ASSET, type Asset } from "../lib/assets.js";
+import { assetOf, formatXlm, USDC_ASSET } from "../lib/assets.js";
 import { bumpProtocol, eventId, FIELDS, recordActivity, smallInt, ZERO_ADDRESS, type Ctx, type EventMeta } from "../lib/domain.js";
 
 // Every tip (USDC through deposit, XLM through tip_xlm, a completed quest's pool) is a Deposited
@@ -86,7 +86,7 @@ indexer.onEvent({ contract: "SplitVault", event: "TreasuryFunded", fields: FIELD
   const reason = cleanText(p.reason, LIMITS.reason).value;
   // fund_treasury always moves USDC
   context.Creator.set({ ...c, treasuryBalance: c.treasuryBalance + p.amount });
-  flow(context, event, id, "TreasuryFunded", p.from, "USDC", p.amount, reason);
+  flow(context, event, id, "TreasuryFunded", p.from, USDC_ASSET, p.amount, reason);
   await bumpProtocol(context, { totalTreasury: p.amount });
   recordActivity(context, event, { kind: "TreasuryFunded", creatorId: id, actor: p.from, amount: p.amount, refId: eventId(event), text: reason });
 });
@@ -101,7 +101,7 @@ indexer.onEvent({ contract: "SplitVault", event: "CreatorWithdrawn", fields: FIE
       ? { ...c, creatorBalanceXlm: debit(c.creatorBalanceXlm, p.amount, "creatorBalanceXlm") }
       : { ...c, creatorBalance: debit(c.creatorBalance, p.amount, "creatorBalance") },
   );
-  flow(context, event, id, "CreatorWithdrawn", p.to, asset, p.amount, "");
+  flow(context, event, id, "CreatorWithdrawn", p.to, p.asset, p.amount, "");
 });
 
 indexer.onEvent({ contract: "SplitVault", event: "TreasurySpent", fields: FIELDS }, async ({ event, context }) => {
@@ -114,7 +114,7 @@ indexer.onEvent({ contract: "SplitVault", event: "TreasurySpent", fields: FIELDS
       ? { ...c, treasuryBalanceXlm: debit(c.treasuryBalanceXlm, p.amount, "treasuryBalanceXlm") }
       : { ...c, treasuryBalance: debit(c.treasuryBalance, p.amount, "treasuryBalance") },
   );
-  flow(context, event, id, "TreasurySpent", p.to, asset, p.amount, "");
+  flow(context, event, id, "TreasurySpent", p.to, p.asset, p.amount, "");
   // the feed's amount is USD; an XLM payout has no price on chain, so its amount goes in the text
   recordActivity(context, event, {
     kind: "TreasurySpent",
@@ -132,7 +132,7 @@ indexer.onEvent({ contract: "SplitVault", event: "CommunitySpent", fields: FIELD
   const c = await context.Creator.getOrThrow(id);
   // spend_community only pays USDC (juror fees)
   context.Creator.set({ ...c, communityBalance: debit(c.communityBalance, p.amount, "communityBalance") });
-  flow(context, event, id, "CommunitySpent", p.to, "USDC", p.amount, "Juror fee");
+  flow(context, event, id, "CommunitySpent", p.to, USDC_ASSET, p.amount, "Juror fee");
 });
 
 indexer.onEvent({ contract: "SplitVault", event: "TreasuryTargetSet", fields: FIELDS }, async ({ event, context }) => {
@@ -155,7 +155,7 @@ indexer.onEvent({ contract: "SplitVault", event: "TreasuryInvested", fields: FIE
     treasuryShares: c.treasuryShares + p.shares,
     treasuryInvestedCost: c.treasuryInvestedCost + p.assets,
   });
-  flow(context, event, id, "TreasuryInvested", event.srcAddress, "USDC", p.assets, "Put to work");
+  flow(context, event, id, "TreasuryInvested", event.srcAddress, USDC_ASSET, p.assets, "Put to work");
   recordActivity(context, event, { kind: "TreasuryInvested", creatorId: id, actor: event.srcAddress, amount: p.assets, refId: eventId(event), text: "Treasury put to work" });
 });
 
@@ -173,7 +173,7 @@ indexer.onEvent({ contract: "SplitVault", event: "TreasuryDivested", fields: FIE
     treasuryInvestedCost: c.treasuryInvestedCost - costOut,
     treasuryYieldRealized: c.treasuryYieldRealized + (p.assets - costOut),
   });
-  flow(context, event, id, "TreasuryDivested", event.srcAddress, "USDC", p.assets, "Pulled back out");
+  flow(context, event, id, "TreasuryDivested", event.srcAddress, USDC_ASSET, p.assets, "Pulled back out");
   recordActivity(context, event, { kind: "TreasuryDivested", creatorId: id, actor: event.srcAddress, amount: p.assets, refId: eventId(event), text: "Treasury pulled back out" });
 });
 
@@ -189,7 +189,8 @@ function flow(
   creatorId: string,
   kind: "CreatorWithdrawn" | "TreasuryFunded" | "TreasurySpent" | "CommunitySpent" | "TreasuryInvested" | "TreasuryDivested",
   account: string,
-  asset: Asset,
+  /** the token contract (C…) */
+  asset: string,
   amount: bigint,
   reason: string,
 ) {
@@ -198,7 +199,7 @@ function flow(
     creator_id: creatorId,
     kind,
     account,
-    asset: asset === "XLM" ? XLM_ASSET : USDC_ASSET,
+    asset,
     amount,
     reason,
     timestamp: BigInt(event.block.timestamp),
