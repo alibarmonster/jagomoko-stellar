@@ -24,7 +24,7 @@ export interface RelayEnv {
 }
 
 export interface RelayContext {
-  /** the client's address (first x-forwarded-for hop) */
+  /** the client's rate-limit key (lib/server/jsonrpc.ts clientKey) */
   ip: string;
   contracts: Contracts;
   limits: {

@@ -1,8 +1,17 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { newOverlayKey } from "../overlay/key";
 import { handleTestRead, handleTestSend, type OverlayDeps } from "./overlay-routes";
 import { OverlayTestQueue } from "./overlay-tests";
 import { RateLimiter } from "./ratelimit";
+
+// these routes run behind a proxy that writes x-forwarded-for (Vercel, or TRUST_PROXY=true): that is
+// how visitors are told apart (lib/server/jsonrpc.ts clientKey)
+beforeEach(() => {
+  vi.stubEnv("TRUST_PROXY", "true");
+});
+afterEach(() => {
+  vi.unstubAllEnvs();
+});
 
 let clock = 1_000_000;
 const deps = (over: Partial<OverlayDeps> = {}): OverlayDeps => ({

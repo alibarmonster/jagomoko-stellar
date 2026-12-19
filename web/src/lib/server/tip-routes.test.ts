@@ -1,8 +1,17 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { CONTRACTS } from "../chain/config";
 import { CONTRACT_ERRORS } from "../chain/spec";
 import { RateLimiter } from "./ratelimit";
 import { handleTipQuote } from "./tip-routes";
+
+// these routes run behind a proxy that writes x-forwarded-for (Vercel, or TRUST_PROXY=true): that is
+// how visitors are told apart (lib/server/jsonrpc.ts clientKey)
+beforeEach(() => {
+  vi.stubEnv("TRUST_PROXY", "true");
+});
+afterEach(() => {
+  vi.unstubAllEnvs();
+});
 
 const get = (path: string, ip = "1.1.1.1") => new Request(`http://localhost${path}`, { headers: { "x-forwarded-for": ip } });
 const roomy = () => new RateLimiter(100, 60_000);

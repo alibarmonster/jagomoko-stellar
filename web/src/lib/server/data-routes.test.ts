@@ -1,8 +1,17 @@
-import { beforeAll, describe, expect, it } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Mine } from "../data/mine";
 import type { World } from "../data/types";
 import { fromWire } from "../data/wire";
 import { RateLimiter } from "./ratelimit";
+
+// these routes run behind a proxy that writes x-forwarded-for (Vercel, or TRUST_PROXY=true): that is
+// how visitors are told apart (lib/server/jsonrpc.ts clientKey)
+beforeEach(() => {
+  vi.stubEnv("TRUST_PROXY", "true");
+});
+afterEach(() => {
+  vi.unstubAllEnvs();
+});
 
 // These run against the sample world and with no indexer configured, like a fresh checkout.
 let routes: typeof import("./data-routes");

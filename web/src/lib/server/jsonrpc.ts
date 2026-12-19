@@ -17,7 +17,28 @@ export function bearerToken(request: Request): string | null {
   return match?.[1] ?? null;
 }
 
-/** First hop of x-forwarded-for (set by the platform proxy), for per-visitor limits on public reads. */
-export function clientKey(request: Request): string {
-  return request.headers.get("x-forwarded-for")?.split(",")[0]?.trim() || request.headers.get("x-real-ip") || "local";
+type Env = Readonly<Record<string, string | undefined>>;
+
+/**
+ * Whether a proxy we trust sits in front of this server and writes x-forwarded-for: TRUST_PROXY=true,
+ * or by default on Vercel (whose edge overwrites the header with the visitor's address).
+ */
+export function trustsProxy(env: Env = process.env): boolean {
+  const flag = env.TRUST_PROXY?.trim().toLowerCase();
+  if (flag) return flag === "true" || flag === "1";
+  return Boolean(env.VERCEL);
+}
+
+/** The bucket for requests whose sender we cannot tell apart. */
+const SHARED_KEY = "shared";
+
+/**
+ * Who a request counts against for the per-visitor limits. Behind a trusted proxy: the last
+ * x-forwarded-for hop, the one that proxy added (anything before it is whatever the client sent).
+ * Otherwise the header is the client's own word and could be rotated to dodge the limits, and a route
+ * handler sees no socket address, so every request shares one bucket.
+ */
+export function clientKey(request: Request, env: Env = process.env): string {
+  if (!trustsProxy(env)) return SHARED_KEY;
+  return request.headers.get("x-forwarded-for")?.split(",").at(-1)?.trim() || SHARED_KEY;
 }

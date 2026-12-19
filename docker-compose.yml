@@ -102,6 +102,8 @@ services:
       # optional: without it /api/relay answers 503 and the app stays read-only
       CHANNELS_BASE_URL: ${CHANNELS_BASE_URL:-https://channels.openzeppelin.com/testnet}
       CHANNELS_API_KEY: ${CHANNELS_API_KEY:-}
+      # true only behind a proxy you trust to write x-forwarded-for (per-visitor rate limits)
+      TRUST_PROXY: ${TRUST_PROXY:-false}
     volumes:
       # character names (no Upstash Redis here, so they live in a file)
       - webdata:/app/.data
