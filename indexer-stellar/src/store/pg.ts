@@ -39,6 +39,19 @@ export function poolDb(pool: pg.Pool): SqlDb {
 /** One row (id 1): the last committed position in the RPC event stream. */
 export const CURSOR_DDL = `create table if not exists _cursor (id int primary key, ledger int not null, paging_token text not null)`;
 
+/**
+ * `chain_metadata`: Envio's table of the same name, with the columns the web reads (one row,
+ * chain_id 0). latest_processed_block is the last fully indexed ledger and is written with the
+ * cursor; block_height is the RPC's latest ledger. `_meta`: worker state such as `gap`.
+ */
+export const META_DDL: readonly string[] = [
+  `create table if not exists chain_metadata (chain_id integer primary key, start_block integer, block_height integer, latest_processed_block integer)`,
+  `create table if not exists _meta (key text primary key, value jsonb not null)`,
+];
+
+/** The worker's own tables, besides the entities. */
+export const WORKER_TABLES: readonly string[] = ["_cursor", "chain_metadata", "_meta"];
+
 type Table = { model: EntityModel; byName: Map<string, Column>; select: string; upsert: string; remove: string };
 
 export class PgStore implements Store {
@@ -53,7 +66,7 @@ export class PgStore implements Store {
 
   /** Creates any missing tables and indexes (safe to run on every start). */
   async migrate(): Promise<void> {
-    for (const stmt of [...ddlFromSchema(this.sdl), CURSOR_DDL]) await this.db.query(stmt);
+    for (const stmt of [...ddlFromSchema(this.sdl), CURSOR_DDL, ...META_DDL]) await this.db.query(stmt);
   }
 
   async begin(): Promise<Tx> {
@@ -66,6 +79,25 @@ export class PgStore implements Store {
       apply: (writes, cursor) => this.apply(writes, cursor),
     };
     return new BufferedTx(backend);
+  }
+
+  /** Records where indexing started and the RPC's latest ledger in chain_metadata. */
+  async setChainHead(head: { startBlock: number; blockHeight: number }): Promise<void> {
+    await this.db.query(
+      `insert into chain_metadata (chain_id, start_block, block_height) values (0, $1, $2)
+       on conflict (chain_id) do update set start_block = excluded.start_block, block_height = excluded.block_height`,
+      [head.startBlock, head.blockHeight],
+    );
+  }
+
+  async getMeta(key: string): Promise<unknown> {
+    const { rows } = await this.db.query(`select value::text as value from _meta where key = $1`, [key]);
+    const r = rows[0];
+    return r ? JSON.parse(String(r.value)) : undefined;
+  }
+
+  async setMeta(key: string, value: unknown): Promise<void> {
+    await this.db.query(`insert into _meta (key, value) values ($1, $2::jsonb) on conflict (key) do update set value = excluded.value`, [key, JSON.stringify(value)]);
   }
 
   async cursor(): Promise<Cursor | undefined> {
@@ -103,6 +135,11 @@ export class PgStore implements Store {
           `insert into _cursor (id, ledger, paging_token) values (1, $1, $2)
            on conflict (id) do update set ledger = excluded.ledger, paging_token = excluded.paging_token`,
           [cursor.ledger, cursor.pagingToken],
+        );
+        await q.query(
+          `insert into chain_metadata (chain_id, latest_processed_block) values (0, $1)
+           on conflict (chain_id) do update set latest_processed_block = excluded.latest_processed_block`,
+          [cursor.ledger],
         );
       }
     });
