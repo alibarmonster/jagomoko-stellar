@@ -4,7 +4,10 @@
   "private": true,
   "type": "module",
   "scripts": {
+    "start": "bun src/main.ts",
     "codegen": "bun scripts/codegen.ts",
+    "sync-deployment": "node scripts/sync-deployment.mjs",
+    "snapshot:export": "bun scripts/snapshot-export.ts",
     "typecheck": "tsc --noEmit",
     "test": "vitest run --test-timeout=20000"
   },

@@ -32,10 +32,10 @@ export type EvmOnEventContext = { readonly log: Logger } & {
   readonly [K in keyof Entities]: EntityOperations<Entities[K]>;
 };
 
-/** `number` is the ledger sequence, `timestamp` its close time in seconds, `hash` the ledger hash. */
+/** `number` is the ledger sequence, `timestamp` its close time in seconds; `hash` is the ledger sequence as a string from the RPC worker (getEvents carries no ledger hash). */
 export type EventBlock = { readonly number: number; readonly timestamp: number; readonly hash: string };
 
-/** `params` defaults to `any`: handlers read decoded params by name (Task 13 decodes them). */
+/** `params` defaults to `any`: handlers read decoded params by name (src/rpc/decode.ts). */
 export type EvmEvent<Params = any> = {
   readonly params: Params;
   /** always 0 for Stellar */
