@@ -30,7 +30,7 @@ export function Hero() {
         <div className="flex flex-col justify-center px-4 py-14 md:px-6 lg:border-r lg:border-line lg:py-20 lg:pl-[max(2.5rem,calc((100vw-1500px)/2+2.5rem))] lg:pr-14">
           <p data-hero="note" className="text-sm text-muted">
             <Link href="#fair" className="inline-flex items-center gap-1.5 rounded-sm transition-colors hover:text-ink">
-              Live on Monad testnet
+              Live on Stellar testnet
               <ArrowRight className="size-3.5" aria-hidden />
             </Link>
           </p>

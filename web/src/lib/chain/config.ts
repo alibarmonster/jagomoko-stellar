@@ -107,9 +107,6 @@ export const POOL_LIVE = FLAGS.poolLive;
 /** Practice gold comes $100 at a time from PracticeFaucet. */
 export const FAUCET_LIVE = FLAGS.faucetLive;
 
-/** Tips from other chains were an EVM feature; the Stellar version has none. */
-export const CROSSCHAIN_LIVE = false;
-
 export const EXPLORER = { name: "StellarExpert", url: "https://stellar.expert/explorer/testnet" };
 
 export const explorerTx = (hash: string) => `${EXPLORER.url}/tx/${hash}`;

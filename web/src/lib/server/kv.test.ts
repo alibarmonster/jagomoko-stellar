@@ -75,8 +75,8 @@ describe("state kept in Redis (Upstash)", () => {
   });
 
   it("keeps names unique across instances and refuses an older change", async () => {
-    const alice = "0x00000000000000000000000000000000000000a1";
-    const bob = "0x00000000000000000000000000000000000000b2";
+    const alice = "GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA1";
+    const bob = "GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAB2";
     const p = (address: string, name: string, userId: string, updatedAt: number): Profile => ({ address, name, userId, updatedAt });
     const one = new RedisProfileStore();
     const two = new RedisProfileStore(); // another serverless instance, same Redis

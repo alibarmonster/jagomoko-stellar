@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { scValToNative, StrKey, type xdr } from "@stellar/stellar-sdk";
 import type { Contracts } from "../chain/config";
-import { blendedAprBps, formatApr, formatPrice8, investedBps, mixMove, mixOf, needsRebalance, poolTotal, readPool, type ContractReader, type PoolSnapshot } from "./pool";
+import { blendedAprBps, formatApr, investedBps, lstLegNote, mixNote, mixMove, mixOf, needsRebalance, poolTotal, readPool, type ContractReader, type PoolSnapshot } from "./pool";
 
 const USD = 1_000_000n;
 const base: PoolSnapshot = {
@@ -12,8 +12,6 @@ const base: PoolSnapshot = {
   lst: 30n * USD,
   stableAprBps: 800,
   lstAprBps: 1_000,
-  monPrice: 5_000_000n,
-  swapFeeBps: 10,
   instantFeeBps: 20,
   unbondingSeconds: 600,
 };
@@ -29,13 +27,11 @@ describe("the pool's numbers", () => {
     expect(blendedAprBps(base)).toBe(860);
     expect(formatApr(860)).toBe("8.6%");
     expect(formatApr(800)).toBe("8%");
-    expect(formatPrice8(5_000_000n)).toBe("$0.050");
-    expect(formatPrice8(250_000_000n)).toBe("$2.50");
   });
 
   it("estimates what a new liquid staking share moves", () => {
-    expect(mixMove(base, 4_000)).toBe(10n * USD); // swap and stake $10 more
-    expect(mixMove(base, 2_000)).toBe(-10n * USD); // unstake $10 and swap it back
+    expect(mixMove(base, 4_000)).toBe(10n * USD); // stake $10 more
+    expect(mixMove(base, 2_000)).toBe(-10n * USD); // take $10 back out through the instant exit
     expect(mixMove(base, 3_000)).toBe(0n);
     expect(mixMove({ ...base, idle: 0n, stable: 0n, lst: 0n }, 5_000)).toBe(0n);
   });
@@ -79,8 +75,7 @@ describe("readPool", () => {
     }) as ContractReader;
 
     const r = await readPool(C, 1n, read);
-    // no swap on the Soroban leg: no price, no swap fee
-    expect(r.pool).toEqual({ ...base, monPrice: 0n, swapFeeBps: 0 });
+    expect(r.pool).toEqual(base);
     expect(r.treasury).toEqual({ liquid: 60n * USD, invested: 40n * USD, targetBps: 4_000 });
     expect(seen.find((s) => s.key === "vault.buckets")!.args).toEqual([1n, C.usd]);
     expect(seen.filter((s) => s.key.startsWith("vault.")).every((s) => s.args[0] === 1n)).toBe(true);
@@ -88,5 +83,28 @@ describe("readPool", () => {
     seen.length = 0;
     expect((await readPool(C, undefined, read)).treasury).toBeNull();
     expect(seen.some((s) => s.key.startsWith("vault."))).toBe(false);
+  });
+});
+
+describe("what the Stellar pool legs are called (web3 copy)", () => {
+  const live: PoolSnapshot = { ...base, instantFeeBps: 50, unbondingSeconds: 0 };
+  const chainWords = /\bm?MON\b|stMON|Monad|swap|\$0\.0\b|ERC-?4626/i;
+
+  it("describes the mock liquid staking leg as it is: mUSDC earning a simulated rate, out through an instant door", () => {
+    const note = lstLegNote(live);
+    expect(note).toBe("mUSDC staked in a mock liquid staking leg that earns a simulated rate. It leaves instantly for about 0.5% in fees.");
+    expect(note).not.toMatch(chainWords);
+  });
+
+  it("mentions an unbonding wait only when the leg has one", () => {
+    expect(lstLegNote(live)).not.toMatch(/minute|unbond/);
+    expect(lstLegNote({ ...live, unbondingSeconds: 600 })).toMatch(/instead of waiting 10 minutes to unbond\.$/);
+  });
+
+  it("words a mix change without a swap or a price", () => {
+    expect(mixNote(10n * USD)).toBe("stakes about $10 more in liquid staking");
+    expect(mixNote(-10n * USD)).toBe("takes about $10 out of liquid staking through its instant exit");
+    expect(mixNote(10n * USD)).not.toMatch(chainWords);
+    expect(mixNote(-10n * USD)).not.toMatch(chainWords);
   });
 });

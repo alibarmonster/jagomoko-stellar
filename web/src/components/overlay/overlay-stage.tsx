@@ -66,8 +66,7 @@ function BattleBar({ battle }: { battle: Battle }) {
 }
 
 /**
- * A QR to the guild's tip page, for viewers watching on another screen. In web2 it is an everyday
- * tip with an email; in web3 it says the page also takes ETH from another chain (contract v2).
+ * A QR to the guild's tip page, for viewers watching on another screen.
  */
 function TipQr({ url }: { url: string }) {
   const shown = url.replace(/^https?:\/\//, "");

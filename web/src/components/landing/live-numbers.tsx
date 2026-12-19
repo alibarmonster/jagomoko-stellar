@@ -77,7 +77,7 @@ export function StatRows({ stats, className }: { stats: Stat[]; className?: stri
         ))}
       </dl>
       <p className={cn("mt-3 font-mono text-2xs text-subtle")}>
-        {SAMPLE_DATA ? "Sample data · Monad testnet" : "Monad testnet · updated live"}
+        {SAMPLE_DATA ? "Sample data · Stellar testnet" : "Stellar testnet · updated live"}
       </p>
     </div>
   );

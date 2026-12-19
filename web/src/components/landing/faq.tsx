@@ -25,11 +25,11 @@ export const FAQS: { q: string; a: React.ReactNode }[] = [
   },
   {
     q: "How do Judges get chosen?",
-    a: "Judges at level 5 or higher can join the pool. For each disputed result, a few are picked at random, skipping anyone with a stake in it. On the test network the randomness comes from block data, which is fine for a demo and will move to verifiable randomness before real money is involved.",
+    a: "Judges at level 5 or higher can join the pool. For each disputed result, a few are picked at random, skipping anyone with a stake in it. On the test network the pick comes from a hash of the case, which is fine for a demo and will move to verifiable randomness before real money is involved.",
   },
   {
     q: "Is this real money?",
-    a: "Not yet. jagomoko currently runs on the Monad test network with practice gold, so nothing you do here costs or earns real money. We'll say so clearly, everywhere money appears, until that changes.",
+    a: "Not yet. jagomoko currently runs on the Stellar test network with practice gold, so nothing you do here costs or earns real money. We'll say so clearly, everywhere money appears, until that changes.",
   },
   {
     q: "How do I add the overlay to OBS?",

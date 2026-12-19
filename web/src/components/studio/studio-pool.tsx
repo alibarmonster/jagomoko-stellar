@@ -9,7 +9,7 @@ import { SAMPLE_DATA } from "@/lib/config";
 import { formatUsd, type Usd } from "@/lib/utils/money";
 import { viewTx } from "@/lib/chain/explorer";
 import { usePending } from "@/hooks/use-pending";
-import { blendedAprBps, formatApr, formatPrice8, mixMove, poolTotal, type PoolSnapshot } from "@/lib/domain/pool";
+import { blendedAprBps, formatApr, mixMove, mixNote, poolTotal, type PoolSnapshot } from "@/lib/domain/pool";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Slider } from "@/components/ui/slider";
@@ -31,9 +31,7 @@ function mixPreview(pool: PoolSnapshot, target: number, web3: boolean): string {
       ? `${now} Applying ${target / 100}% moves about ${about} from Steady into Growth, in one step.`
       : `${now} Applying ${target / 100}% moves about ${about} from Growth back to Steady, in one step.`;
   }
-  return move >= 0n
-    ? `${now} Applying ${target / 100}% swaps about ${about} of mUSD to mMON and stakes it, in one transaction.`
-    : `${now} Applying ${target / 100}% unstakes about ${about} and swaps it back to mUSD, in one transaction.`;
+  return `${now} Applying ${target / 100}% ${mixNote(move)}.`;
 }
 
 /** Whether this account may set the pool's mix (the CURATOR role). */
@@ -59,7 +57,7 @@ function useIsCurator(address: string | null) {
 
 /**
  * The Community Pool from the studio: what it holds and earns, and, for jagomoko's curator, the
- * switch that moves it between token staking and liquid staking (the mUSD -> mMON swap and stake).
+ * switch that moves it between token staking and liquid staking (mUSDC staked in the mock liquid staking leg).
  */
 export function StudioPool() {
   const s = useSession();
@@ -97,7 +95,7 @@ export function StudioPool() {
       push({
         tone: "success",
         title: `${legs.lst} set to ${target / 100}%`,
-        description: web3 ? "The pool swapped and staked to match." : "The pool moved money to match.",
+        description: web3 ? "The pool rebalanced its legs to match." : "The pool moved money to match.",
         action: viewTx(r.tx),
       });
     });
@@ -137,7 +135,6 @@ export function StudioPool() {
           <div>
             <p className="text-sm text-subtle">Yield</p>
             <p className="mt-1 font-mono text-2xl text-ink tnum">{formatApr(blendedAprBps(pool))}</p>
-            {web3 ? <p className="mt-0.5 text-xs text-muted">1 MON = {formatPrice8(pool.monPrice)}</p> : null}
           </div>
         </div>
         <PoolMixBar pool={pool} className="mt-5" />
@@ -155,7 +152,7 @@ export function StudioPool() {
           <>
             <p className="mt-0.5 text-sm text-muted">
               {web3
-                ? "Raising it swaps mUSD to mMON and stakes it as stMON; lowering it unstakes instantly and swaps back. At most half the pool."
+                ? "Raising it stakes more mUSDC in the liquid staking leg; lowering it takes it back out through the instant exit. At most half the pool."
                 : "Raising it moves money from Steady into Growth; lowering it brings it back instantly. At most half the pool."}
             </p>
             <div className="mt-5 flex items-baseline justify-between">
@@ -165,7 +162,7 @@ export function StudioPool() {
             <Slider className="mt-3" label={`${legs.lst} share`} min={0} max={5_000} step={500} mark={pool.lstBps} value={[target]} onValueChange={([v]) => setLstBps(v ?? 0)} />
             <p className="mt-3 text-xs text-muted">{mixPreview(pool, target, web3)}</p>
             <Button className="mt-4" loading={applying.pending} disabled={target === pool.lstBps} onClick={() => void apply()}>
-              <ArrowLeftRight aria-hidden /> {web3 ? "Apply: swap and stake" : "Apply the new split"}
+              <ArrowLeftRight aria-hidden /> {web3 ? "Apply: set and rebalance" : "Apply the new split"}
             </Button>
           </>
         ) : (

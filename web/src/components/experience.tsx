@@ -25,7 +25,7 @@ export const EXPERIENCE_LABEL: Record<Experience, string> = { web2: "Web2", web3
 
 export const EXPERIENCE_HINT: Record<Experience, string> = {
   web2: "Works like any app. The blockchain runs in the background.",
-  web3: "Shows the receipts: transactions, accounts and contracts on Monad.",
+  web3: "Shows the receipts: transactions, accounts and contracts on Stellar.",
 };
 
 /** Switches the experience and says what changed. */
@@ -37,8 +37,8 @@ export function useChooseExperience() {
       setExperience(next);
       push(
         next === "web3"
-          ? { title: "Web3 mode", description: "Transactions, accounts and contracts now show, with links to Monadscan." }
-          : { title: "Web2 mode", description: "It works like any app. Everything still runs on Monad in the background." },
+          ? { title: "Web3 mode", description: "Transactions, accounts and contracts now show, with links to StellarExpert." }
+          : { title: "Web2 mode", description: "It works like any app. Everything still runs on Stellar in the background." },
       );
     },
     [push],

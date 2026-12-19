@@ -1,6 +1,7 @@
 import { Address, nativeToScVal, type xdr } from "@stellar/stellar-sdk";
 import type { Contracts } from "../chain/config";
 import { readContract } from "../chain/reads";
+import { formatUsd, type Usd } from "../utils/money";
 
 /**
  * The Community Pool (contract v2): where guild treasuries earn yield. A guild votes how much of its
@@ -17,14 +18,13 @@ export interface PoolSnapshot {
   idle: bigint;
   /** what the token staking leg pays out now */
   stable: bigint;
-  /** what the liquid staking leg pays out now (after its exit fees) */
+  /** what the liquid staking leg pays out now (after its exit fee) */
   lst: bigint;
   stableAprBps: number;
   lstAprBps: number;
-  /** USD per MON, 8 decimals */
-  monPrice: bigint;
-  swapFeeBps: number;
+  /** the liquid staking leg's instant exit fee */
   instantFeeBps: number;
+  /** the leg's unbonding wait (0: the Stellar mock leg only has the instant exit) */
   unbondingSeconds: number;
 }
 
@@ -64,18 +64,31 @@ export function formatApr(bps: number): string {
 }
 
 /**
- * Roughly what setting the liquid staking share to `targetBps` moves once the pool rebalances: money
- * swapped to mMON and staked (positive) or unstaked and swapped back (negative). Rough because the
- * swap and the exit fees shift it a little.
+ * Roughly what setting the liquid staking share to `targetBps` moves once the pool rebalances: mUSDC
+ * staked in the liquid staking leg (positive) or taken back out through its instant exit (negative).
+ * Rough because the exit fee shifts it a little.
  */
 export function mixMove(p: PoolSnapshot, targetBps: number): bigint {
   return (poolTotal(p) * BigInt(targetBps)) / BPS - p.lst;
 }
 
-/** "$0.05" from an 8-decimal price */
-export function formatPrice8(price: bigint): string {
-  const cents = Number(price) / 1e8;
-  return `$${cents >= 1 ? cents.toFixed(2) : cents.toPrecision(2)}`;
+/** The liquid staking leg's exit fee, "0.2%". */
+export const exitFeeText = (p: Pick<PoolSnapshot, "instantFeeBps">) => `${(p.instantFeeBps / 100).toFixed(1)}%`;
+
+/**
+ * What the liquid staking leg is, for web3 mode. On Stellar it is `mock_lst_leg`: mUSDC principal that
+ * earns a simulated staking rate and leaves through an instant door for a fee. There is no swap and no
+ * second token, so there is no price to show.
+ */
+export function lstLegNote(p: Pick<PoolSnapshot, "instantFeeBps" | "unbondingSeconds">): string {
+  const wait = p.unbondingSeconds > 0 ? ` instead of waiting ${Math.round(p.unbondingSeconds / 60)} minutes to unbond` : "";
+  return `mUSDC staked in a mock liquid staking leg that earns a simulated rate. It leaves instantly for about ${exitFeeText(p)} in fees${wait}.`;
+}
+
+/** What a mix change does to the liquid staking leg, in web3 words (`move` from mixMove). */
+export function mixNote(move: bigint): string {
+  const about = formatUsd((move < 0n ? -move : move) as Usd);
+  return move >= 0n ? `stakes about ${about} more in liquid staking` : `takes about ${about} out of liquid staking through its instant exit`;
 }
 
 /** Would SplitVault.rebalance move this treasury? (It skips drift under 1%, but always leaves on a 0 target.) */
@@ -122,9 +135,6 @@ export async function readPool(
     lst,
     stableAprBps: Number(stableApr),
     lstAprBps: Number(lstApr),
-    // the Soroban liquid staking leg is mUSDC earning a staking rate: there is no swap, so no price or swap fee
-    monPrice: 0n,
-    swapFeeBps: 0,
     instantFeeBps: Number(instantFee),
     unbondingSeconds: Number(unbonding),
   };
@@ -152,10 +162,8 @@ export const SAMPLE_POOL: { pool: PoolSnapshot; treasury: TreasuryPool } = {
     lst: 179_280_000n,
     stableAprBps: 800,
     lstAprBps: 1_000,
-    monPrice: 5_000_000n,
-    swapFeeBps: 10,
     instantFeeBps: 20,
-    unbondingSeconds: 600,
+    unbondingSeconds: 0,
   },
   treasury: { liquid: 14_920_000n, invested: 10_020_000n, targetBps: 4_000 },
 };

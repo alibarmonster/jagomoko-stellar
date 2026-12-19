@@ -2,8 +2,8 @@ import { createHash } from "node:crypto";
 import { kv, kvConfigured } from "./kv";
 
 /**
- * A short cache in front of the indexer's GraphQL. The hosted indexer (Envio Cloud, free plan) takes
- * at most 100 queries a minute for the whole site, while every open page and overlay polls. So each
+ * A short cache in front of the indexer's GraphQL. A hosted indexer on a free plan may take only
+ * about 100 queries a minute for the whole site, while every open page and overlay polls. So each
  * distinct query is asked at most once per `ttlMs`: first from this instance's memory, then from
  * Redis (shared by every serverless instance), and only then from the indexer. When the indexer
  * refuses (429) or is down, the last answer is served for a while instead of an error.

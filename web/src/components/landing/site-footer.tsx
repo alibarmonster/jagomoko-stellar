@@ -60,7 +60,7 @@ export function SiteFooter() {
           ))}
         </div>
         <div className="mt-12 flex flex-col justify-between gap-2 border-t border-line pt-6 font-mono text-2xs text-subtle sm:flex-row">
-          <p>&copy; 2026 jagomoko &middot; Built on Monad</p>
+          <p>&copy; 2026 jagomoko &middot; Built on Stellar</p>
           <p>Practice gold on testnet &middot; no real money</p>
         </div>
       </div>

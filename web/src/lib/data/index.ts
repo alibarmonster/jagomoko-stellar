@@ -1,7 +1,7 @@
 /**
  * The data seam. Every server page reads through these functions, so a screen never knows whether
  * it is showing the typed sample world (NEXT_PUBLIC_SAMPLE_DATA=true) or the live record from the
- * Envio indexer (false).
+ * indexer (false; indexer-stellar, served by Hasura).
  */
 import { SAMPLE_DATA } from "../config";
 import { buildSampleClips, buildSampleWorld, SAMPLE_CREATORS } from "./sample";

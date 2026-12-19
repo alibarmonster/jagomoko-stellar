@@ -24,9 +24,9 @@ const item =
   "flex cursor-pointer select-none items-center gap-2.5 rounded-sm px-2.5 py-2 text-sm text-ink outline-none data-[highlighted]:bg-sunken";
 
 /**
- * Your account's address, and where to find your activity on the explorer. Every move is a
- * sponsored operation the bundler sends for you, so it is listed under token transfers ("Handle
- * Ops"), not as a transaction from your address.
+ * Your account's address, and where to find your activity on the explorer. Your account is a smart
+ * account (a contract) and every move is submitted for you by the fee sponsor (lib/wallet), so the
+ * explorer lists it as a call on your contract, not as a transaction from your address.
  */
 function AccountAddress({ address }: { address: string }) {
   const { push } = useToast();
@@ -46,7 +46,7 @@ function AccountAddress({ address }: { address: string }) {
       <div className="max-w-[240px] px-2.5 pb-1 pt-1.5">
         <p className="text-2xs text-subtle">Your account</p>
         <p className="font-mono text-xs text-ink">{shortAddress(address)}</p>
-        <p className="mt-1 text-2xs text-subtle">Your actions are sent for you, so the explorer lists them as Handle Ops.</p>
+        <p className="mt-1 text-2xs text-subtle">Your actions are sent for you, so the explorer lists them as contract calls.</p>
       </div>
       <DropdownMenu.Item className={item} onSelect={copy}>
         <Copy className="size-4 text-subtle" aria-hidden /> Copy address
