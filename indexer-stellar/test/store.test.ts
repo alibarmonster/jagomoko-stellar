@@ -3,7 +3,9 @@ import { PGlite } from "@electric-sql/pglite";
 import { afterAll, beforeAll, beforeEach, describe, it } from "vitest";
 import { makeContext, type Creator, type JuryCase } from "envio";
 import { ENTITY_NAMES } from "../src/generated/entities.js";
+import { MemoryStore } from "../src/store/memory.js";
 import { PgStore } from "../src/store/pg.js";
+import type { Store } from "../src/store/tx.js";
 
 const SDL = readFileSync(new URL("../schema.graphql", import.meta.url), "utf8");
 
@@ -50,7 +52,7 @@ beforeAll(async () => {
 });
 
 beforeEach(async () => {
-  await pg.exec(`truncate ${ENTITY_NAMES.map((n) => `"${n}"`).join(", ")}, _cursor`);
+  await pg.exec(`truncate ${ENTITY_NAMES.map((n) => `"${n}"`).join(", ")}, _cursor, _meta`);
 });
 
 afterAll(async () => {
@@ -174,5 +176,50 @@ describe("PgStore", () => {
     await tx.commit();
     await store.migrate();
     t.expect(await (await store.begin()).get("Creator", "1")).toBeDefined();
+  });
+});
+
+// the poller's per-event savepoints (src/rpc/poller.ts), the same on both stores
+describe.each([
+  ["PgStore", () => store as Store],
+  ["MemoryStore", () => new MemoryStore() as Store],
+])("savepoints on %s", (_name, make) => {
+  it("rollbackTo_drops_only_the_writes_after_the_savepoint", async (t) => {
+    const s = make();
+    const tx = await s.begin();
+    tx.set("Creator", creator("1"));
+    tx.setMeta("skipped", { count: 0, events: [] });
+    const mark = tx.savepoint();
+    tx.set("Creator", creator("1", { tipCount: 9 }));
+    tx.set("Creator", creator("2"));
+    tx.delete("Creator", "1");
+    tx.setCursor({ ledger: 7, pagingToken: "7-1" });
+    tx.setMeta("skipped", { count: 1, events: [] });
+    tx.rollbackTo(mark);
+    t.expect(await tx.get("Creator", "1")).toEqual(creator("1"));
+    t.expect(await tx.get("Creator", "2")).toBeUndefined();
+    // the batch carries on after the rollback
+    tx.set("Creator", creator("3"));
+    await tx.commit();
+
+    const after = await s.begin();
+    t.expect(await after.get("Creator", "1")).toEqual(creator("1"));
+    t.expect(await after.get("Creator", "2")).toBeUndefined();
+    t.expect(await after.get("Creator", "3")).toEqual(creator("3"));
+    if (s instanceof PgStore) {
+      t.expect(await s.cursor()).toBeUndefined();
+      t.expect(await s.getMeta("skipped")).toEqual({ count: 0, events: [] });
+    } else {
+      t.expect((s as MemoryStore).getMeta("skipped")).toEqual({ count: 0, events: [] });
+    }
+  });
+
+  it("meta_set_in_a_rolled_back_tx_is_not_saved", async (t) => {
+    const s = make();
+    const tx = await s.begin();
+    tx.setMeta("skipped", { count: 1, events: [] });
+    await tx.rollback();
+    const meta = s instanceof PgStore ? await s.getMeta("skipped") : (s as MemoryStore).getMeta("skipped");
+    t.expect(meta).toBeUndefined();
   });
 });

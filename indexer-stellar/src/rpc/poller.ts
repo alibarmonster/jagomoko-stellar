@@ -7,6 +7,12 @@
 //   oldestLedger, or getEvents refusing the start), the missed range is logged as
 //   "INDEXER GAP: ledgers X..Y are outside RPC retention", recorded in _meta.gap, and indexing
 //   carries on from oldestLedger. A snapshot (src/snapshot.ts) is what fills such a gap.
+// - Once a gap is recorded, later events may refer to entities created inside it (or debit balances
+//   it would have credited), so their handlers can throw for no fault of their own. From then on
+//   each event runs inside a savepoint: if its handler throws, its writes are rolled back, the event
+//   is logged as "INDEXER SKIP: <Contract>.<Event> <id>: <message>" and appended to _meta.skipped
+//   (the last SKIPPED_CAP of them, plus a running count), and the page carries on. Without a gap a
+//   throwing handler is a real bug, and the page is retried as above.
 import type { rpc } from "@stellar/stellar-sdk";
 import { processEvent, type IndexedEvent, type Logger } from "../shim/envio.js";
 import type { Cursor, Tx } from "../store/tx.js";
@@ -46,6 +52,14 @@ export type RunOptions = {
 };
 
 export type Gap = { readonly from: number; readonly to: number };
+
+/** _meta.skipped: events whose handler threw after a gap, the most recent SKIPPED_CAP of them. */
+export type Skipped = {
+  readonly count: number;
+  readonly events: readonly { readonly id: string; readonly contract: string; readonly event: string; readonly error: string }[];
+};
+
+export const SKIPPED_CAP = 200;
 
 const MAX_IDS_PER_FILTER = 5;
 const MAX_FILTERS = 5;
@@ -87,6 +101,8 @@ export async function runOnce(opts: RunOptions): Promise<{ processed: number; cu
   let done = stored?.ledger ?? opts.startLedger - 1;
   /** undefined: start the next request at ledger done + 1 instead of after a cursor */
   let token = stored?.pagingToken;
+  /** a gap is on record: skip events whose handler throws instead of retrying the page */
+  let afterGap = (await store.getMeta("gap")) !== undefined;
 
   /**
    * Keeps the next request inside RPC retention: if ledgers not yet indexed are gone, records the
@@ -101,6 +117,7 @@ export async function runOnce(opts: RunOptions): Promise<{ processed: number; cu
       await store.setMeta("gap", prev ? { from: Math.min(prev.from, gap.from), to: Math.max(prev.to, gap.to) } : gap);
       done = oldestLedger - 1;
       token = undefined;
+      afterGap = true;
       return true;
     }
     if (token !== undefined && cursorLedger(token) < oldestLedger) {
@@ -141,9 +158,29 @@ export async function runOnce(opts: RunOptions): Promise<{ processed: number; cu
 
     const tx = await store.begin();
     try {
+      let skipped: Skipped | undefined;
       for (const raw of events) {
         const decoded = decodeEvent(raw, opts.contracts, log);
-        if (decoded && (await dispatch(tx, toIndexedEvent(raw, decoded)))) processed++;
+        if (!decoded) continue;
+        const event = toIndexedEvent(raw, decoded);
+        if (!afterGap) {
+          if (await dispatch(tx, event)) processed++;
+          continue;
+        }
+        const mark = tx.savepoint();
+        try {
+          if (await dispatch(tx, event)) processed++;
+        } catch (err) {
+          tx.rollbackTo(mark);
+          const error = err instanceof Error ? err.message : String(err);
+          log.warn(`INDEXER SKIP: ${event.contract}.${event.event} ${raw.id}: ${error}`);
+          skipped ??= ((await store.getMeta("skipped")) as Skipped | undefined) ?? { count: 0, events: [] };
+          skipped = {
+            count: skipped.count + 1,
+            events: [...skipped.events, { id: raw.id, contract: event.contract, event: event.event, error }].slice(-SKIPPED_CAP),
+          };
+          tx.setMeta("skipped", skipped);
+        }
       }
       if (progressed) tx.setCursor({ ledger: reached, pagingToken: res.cursor });
       await tx.commit();

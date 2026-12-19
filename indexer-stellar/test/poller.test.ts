@@ -6,10 +6,10 @@ import type { IndexedEvent, Protocol } from "envio";
 import { chainConfig, indexedContracts, loadDeployment } from "../src/deployment.js";
 import { ENTITY_NAMES } from "../src/generated/entities.js";
 import { logIndexOf } from "../src/rpc/decode.js";
-import { buildFilters, runOnce, type Dispatch, type RunOptions } from "../src/rpc/poller.js";
+import { buildFilters, runOnce, SKIPPED_CAP, type Dispatch, type RunOptions, type Skipped } from "../src/rpc/poller.js";
 import { PgStore } from "../src/store/pg.js";
 import type { Tx } from "../src/store/tx.js";
-import { CONTRACT_IDS, CONTRACTS, deposited, map, rawEvent, sym, u64 } from "./support/events.js";
+import { ALICE, addr, CONTRACT_IDS, CONTRACTS, deposited, map, rawEvent, str, sym, u32, u64 } from "./support/events.js";
 
 const SDL = readFileSync(new URL("../schema.graphql", import.meta.url), "utf8");
 
@@ -269,6 +269,79 @@ describe("runOnce", () => {
       { type: "contract", contractIds: Object.keys(CONTRACTS).slice(0, 5) },
       { type: "contract", contractIds: Object.keys(CONTRACTS).slice(5) },
     ]);
+  });
+});
+
+/** CreatorRegistry `CreatorRegistered`: topics (creator_id, owner). */
+const creatorRegistered = (ledger: number, creatorId: bigint) =>
+  rawEvent({
+    contract: CONTRACT_IDS.CreatorRegistry,
+    ledger,
+    topics: [sym("creator_registered"), u64(creatorId), addr(ALICE)],
+    data: map({ handle: str(`guild${creatorId}`), creator_bps: u32(8_000), treasury_bps: u32(1_500), community_bps: u32(500) }),
+  });
+
+const creatorBalance = async (id: string) =>
+  (await pg.query<{ creatorBalance: string }>(`select "creatorBalance" from "Creator" where id = $1`, [id])).rows[0]?.creatorBalance;
+
+describe("runOnce after a gap", () => {
+  it("event_needing_an_entity_from_the_gap_is_skipped_and_recorded", async () => {
+    await commitCursor(100, endOf(100));
+    fake.oldestLedger = 500;
+    const lostDeposit = deposited(600, { creatorId: 7n });
+    fake.events = [creatorRegistered(300, 7n), lostDeposit, creatorRegistered(610, 8n), deposited(620, { creatorId: 8n })];
+    // the real handlers: Deposited reads its Creator with getOrThrow
+    const out = await runOnce(opts({ dispatch: undefined }));
+    const message = "Entity 'Creator' with ID '7' is expected to exist.";
+    expect(log.warn).toHaveBeenCalledWith(`INDEXER SKIP: SplitVault.Deposited ${lostDeposit.id}: ${message}`);
+    expect(await store.getMeta("skipped")).toEqual({
+      count: 1,
+      events: [{ id: lostDeposit.id, contract: "SplitVault", event: "Deposited", error: message }],
+    } satisfies Skipped);
+    // the rest of the page is applied and the cursor moves on
+    expect(out.processed).toBe(2);
+    expect(await creatorBalance("8")).toBe("4000000");
+    expect(await creatorBalance("7")).toBeUndefined();
+    expect((await store.cursor())?.ledger).toBe(1_000);
+  });
+
+  it("a_skipped_event_leaves_none_of_its_writes", async () => {
+    await store.setMeta("gap", { from: 10, to: 99 });
+    fake.events = [deposited(150), deposited(160), deposited(170)];
+    // writes (bumps Protocol.quests) and then throws on ledger 160
+    const failing = recorder((e) => e.block.number === 160);
+    const out = await runOnce(opts({ dispatch: failing.dispatch }));
+    expect(failing.seen.map((e) => e.block.number)).toEqual([150, 160, 170]);
+    expect(out.processed).toBe(2);
+    expect(await quests()).toBe(2);
+    expect(await store.getMeta("skipped")).toEqual({
+      count: 1,
+      events: [{ id: fake.events[1]!.id, contract: "SplitVault", event: "Deposited", error: "handler failed on 160" }],
+    });
+  });
+
+  it("skips_accumulate_in_a_bounded_list_with_a_count", async () => {
+    await store.setMeta("gap", { from: 10, to: 99 });
+    fake.events = Array.from({ length: SKIPPED_CAP + 5 }, (_, i) => deposited(150 + i));
+    await runOnce(opts({ dispatch: recorder(() => true).dispatch }));
+    fake.latestLedger = 2_000;
+    fake.events.push(deposited(1_500));
+    await runOnce(opts({ dispatch: recorder(() => true).dispatch }));
+    const skipped = (await store.getMeta("skipped")) as Skipped;
+    expect(skipped.count).toBe(SKIPPED_CAP + 6);
+    expect(skipped.events).toHaveLength(SKIPPED_CAP);
+    // the most recent ones are kept
+    expect(skipped.events.at(-1)!.id).toBe(fake.events.at(-1)!.id);
+    expect(skipped.events[0]!.id).toBe(fake.events[6]!.id);
+  });
+
+  it("without_a_gap_a_failing_handler_still_rejects_the_page", async () => {
+    fake.events = [creatorRegistered(150, 8n), deposited(160, { creatorId: 7n })];
+    await expect(runOnce(opts({ dispatch: undefined }))).rejects.toThrow("Entity 'Creator' with ID '7' is expected to exist.");
+    expect(await store.cursor()).toBeUndefined();
+    expect(await creatorBalance("8")).toBeUndefined();
+    expect(await store.getMeta("skipped")).toBeUndefined();
+    expect(log.warn).not.toHaveBeenCalled();
   });
 });
 

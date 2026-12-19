@@ -50,6 +50,8 @@ export const META_DDL: readonly string[] = [
   `create table if not exists _meta (key text primary key, value jsonb not null)`,
 ];
 
+const SET_META = `insert into _meta (key, value) values ($1, $2::jsonb) on conflict (key) do update set value = excluded.value`;
+
 /** The worker's own tables, besides the entities. */
 export const WORKER_TABLES: readonly string[] = ["_cursor", "chain_metadata", "_meta"];
 
@@ -77,7 +79,7 @@ export class PgStore implements Store {
       load: (entity, id) => this.load(entity, id),
       // NOT NULL is left to Postgres, at commit
       check: (entity, row) => this.checker.checkFields(entity, row),
-      apply: (writes, cursor) => this.apply(writes, cursor),
+      apply: (writes, cursor, meta) => this.apply(writes, cursor, meta),
     };
     return new BufferedTx(backend);
   }
@@ -98,7 +100,7 @@ export class PgStore implements Store {
   }
 
   async setMeta(key: string, value: unknown): Promise<void> {
-    await this.db.query(`insert into _meta (key, value) values ($1, $2::jsonb) on conflict (key) do update set value = excluded.value`, [key, JSON.stringify(value)]);
+    await this.db.query(SET_META, [key, JSON.stringify(value)]);
   }
 
   async cursor(): Promise<Cursor | undefined> {
@@ -123,8 +125,8 @@ export class PgStore implements Store {
     return out as Row;
   }
 
-  private async apply(writes: readonly Write[], cursor: Cursor | undefined): Promise<void> {
-    if (writes.length === 0 && !cursor) return;
+  private async apply(writes: readonly Write[], cursor: Cursor | undefined, meta: ReadonlyMap<string, unknown>): Promise<void> {
+    if (writes.length === 0 && !cursor && meta.size === 0) return;
     await this.db.transaction(async (q) => {
       for (const w of writes) {
         const t = this.table(w.entity);
@@ -143,6 +145,7 @@ export class PgStore implements Store {
           [cursor.ledger],
         );
       }
+      for (const [key, value] of meta) await q.query(SET_META, [key, JSON.stringify(value)]);
     });
   }
 }
