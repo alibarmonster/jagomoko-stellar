@@ -148,6 +148,8 @@ export interface ProposalRow {
   proposer: string;
   kind?: "Spend" | "Allocate";
   recipient: string;
+  /** the token a spend pays out in (absent from an index without the field) */
+  asset?: string | null;
   amount: Big;
   description: string;
   endsAt: Big;
@@ -361,6 +363,8 @@ export function mapBattle(r: BattleRow): Battle {
 }
 
 export function mapProposal(r: ProposalRow, names: ReadonlyMap<string, string>): Proposal {
+  // an XLM spend's amount is stroops: kept apart so it is never read (or added up) as dollars
+  const xlm = r.kind !== "Allocate" && CONTRACTS.xlm && r.asset === CONTRACTS.xlm ? big(r.amount) : undefined;
   return {
     id: r.id,
     creatorId: r.creator_id,
@@ -368,7 +372,8 @@ export function mapProposal(r: ProposalRow, names: ReadonlyMap<string, string>):
     kind: r.kind ?? "Spend",
     recipient: r.recipient,
     recipientName: names.get(r.recipient),
-    amount: big(r.amount),
+    amount: xlm === undefined ? big(r.amount) : 0n,
+    ...(xlm === undefined ? {} : { xlm }),
     description: r.description,
     endsAt: ms(r.endsAt),
     forWeight: big(r.forWeight),

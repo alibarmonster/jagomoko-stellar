@@ -1,6 +1,6 @@
 import { formatUsd } from "../utils/money";
 import { formatXlm } from "../utils/xlm";
-import type { Activity, ActivityKind } from "./types";
+import type { Activity, ActivityKind, Proposal } from "./types";
 
 /**
  * How amounts read in the live feed and on stream. A feed row's amount is USD; a tip sent in XLM also
@@ -23,4 +23,9 @@ const NO_AMOUNT: ReadonlySet<ActivityKind> = new Set<ActivityKind>(["ProposalCre
 export function activityBadge(a: Pick<Activity, "kind" | "amount">): string | null {
   if (a.kind === "Tip" || NO_AMOUNT.has(a.kind) || a.amount <= 0n) return null;
   return formatUsd(a.amount);
+}
+
+/** A spend's amount: "50 XLM" for one paid in XLM, "$20" for one in mock USDC. */
+export function proposalAmountText(p: Pick<Proposal, "amount" | "xlm">): string {
+  return p.xlm !== undefined ? `${formatXlm(p.xlm)} XLM` : formatUsd(p.amount);
 }

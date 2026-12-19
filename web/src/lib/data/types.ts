@@ -4,6 +4,7 @@
  * sample world for the GraphQL client only touches the data layer.
  */
 import type { Usd } from "../utils/money";
+import type { Stroops } from "../utils/xlm";
 import type { Role } from "../domain/roles";
 import type { Split } from "../domain/outcomes";
 import type { ClipPlatform } from "../utils/sanitize";
@@ -128,7 +129,10 @@ export interface Proposal {
   proposer: string;
   recipient: string;
   recipientName?: string;
+  /** USD for a spend in mock USDC (0 for one in XLM), basis points for an allocation */
   amount: Usd;
+  /** a spend paid in XLM: its amount in stroops */
+  xlm?: Stroops;
   description: string;
   endsAt: number;
   forWeight: bigint;

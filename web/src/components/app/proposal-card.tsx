@@ -4,7 +4,7 @@ import * as React from "react";
 import { CONTRACTS } from "@/lib/chain/config";
 import { Check } from "lucide-react";
 import { cn } from "@/lib/utils/cn";
-import { formatUsd } from "@/lib/utils/money";
+import { proposalAmountText } from "@/lib/data/activity-display";
 import type { Proposal } from "@/lib/data/types";
 import { Button } from "@/components/ui/button";
 import { Countdown } from "@/components/ui/countdown";
@@ -111,7 +111,7 @@ export function ProposalCard({
           <>
             <div>
               <dt className="text-xs text-subtle">Amount</dt>
-              <dd className="font-mono text-ink tnum">{formatUsd(proposal.amount)}</dd>
+              <dd className="font-mono text-ink tnum">{proposalAmountText(proposal)}</dd>
             </div>
             <div>
               <dt className="text-xs text-subtle">Goes to</dt>

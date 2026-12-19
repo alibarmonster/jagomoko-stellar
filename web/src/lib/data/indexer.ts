@@ -86,7 +86,7 @@ const QUEST = `id creator_id title goalDeadline pool backers status proposedVerd
 const BATTLE = `id creator_id question sideA sideB closeTime pointsMode poolA poolB playersA playersB status proposedVerdict proposer proofUrl
   challengeDeadline juryCase_id refundAll toTreasury winnings createdAt resolvedAt creator { handle }`;
 const JURY_CASE = `id marketType marketId creator_id jurors deadline yesVotes noVotes resolved verdict`;
-const PROPOSAL = `id creator_id proposer kind recipient amount description endsAt forWeight againstWeight voters status createdAt`;
+const PROPOSAL = `id creator_id proposer kind recipient asset amount description endsAt forWeight againstWeight voters status createdAt`;
 const ACTIVITY = `id creator_id actor kind amount refId text anonymous timestamp txHash`;
 
 const MEMBER = `id creator_id guildXp totalTipped totalBacked totalPicked actions joinedAt lastActiveAt player { id name role level }`;

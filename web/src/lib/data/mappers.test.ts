@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { CONTRACTS, ZERO_ADDRESS } from "../chain/config";
 import { sampleAddress } from "./sample";
-import { activityBadge, tipAmountText } from "./activity-display";
+import { activityBadge, proposalAmountText, tipAmountText } from "./activity-display";
 import {
   big,
   mapMyTip,
@@ -198,6 +198,22 @@ describe("mapProposal", () => {
     const p = mapProposal({ ...row, kind: "Allocate", recipient: ZERO_ADDRESS, amount: "2500" }, new Map());
     expect(p).toMatchObject({ kind: "Allocate", amount: 2500n });
     expect(p.recipientName).toBeUndefined();
+  });
+
+  it("keeps an XLM spend in XLM: stroops are never read as dollars", () => {
+    // 50 XLM is 500_000_000 stroops: as USD (6 decimals) that would read "$500"
+    const p = mapProposal({ ...row, asset: CONTRACTS.xlm, amount: "500000000" }, new Map());
+    expect(p).toMatchObject({ kind: "Spend", xlm: 500_000_000n, amount: 0n });
+    expect(proposalAmountText(p)).toBe("50 XLM");
+  });
+
+  it("a USDC spend (or one from an index without the asset) stays in dollars", () => {
+    for (const asset of [CONTRACTS.usd, null, undefined]) {
+      const p = mapProposal({ ...row, asset }, new Map());
+      expect(p.amount).toBe(20n * USD);
+      expect(p.xlm).toBeUndefined();
+      expect(proposalAmountText(p)).toBe("$20");
+    }
   });
 });
 
