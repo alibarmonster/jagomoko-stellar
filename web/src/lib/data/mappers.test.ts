@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vitest";
+import { CONTRACTS, ZERO_ADDRESS } from "../chain/config";
+import { sampleAddress } from "./sample";
+import { activityBadge, tipAmountText } from "./activity-display";
 import {
   big,
+  mapMyTip,
   mapActivity,
   clipStats,
   mapBattle,
@@ -17,6 +21,8 @@ import {
   ms,
   type BattleRow,
   type CreatorRow,
+  type DepositRow,
+  type ActivityRow,
   type PlayerRow,
   type QuestRow,
 } from "./mappers";
@@ -25,7 +31,7 @@ const USD = 1_000_000n;
 
 const creatorRow: CreatorRow = {
   id: "1",
-  owner: "0x5F4ef1E644659cE869e8273C57a01b3eef941c0b",
+  owner: sampleAddress("karambol-owner"),
   handle: "karambol",
   handleKey: "karambol",
   creatorBps: 9800,
@@ -39,6 +45,7 @@ const creatorRow: CreatorRow = {
   treasuryBalance: "100000",
   treasuryInvestedCost: "50000",
   communityBalance: "100000",
+  creatorBalanceXlm: "180000000",
   totalReceived: "10000000",
   tipCount: 1,
   createdAt: "1791112226",
@@ -46,7 +53,7 @@ const creatorRow: CreatorRow = {
 };
 
 const playerRow: PlayerRow = {
-  id: "0xe2423bDEe474D88F0ec7fA827cF1a39E0FE70864",
+  id: sampleAddress("karambol"),
   name: "Karambol",
   role: "Judge",
   xp: "120",
@@ -188,7 +195,7 @@ describe("mapProposal", () => {
   });
 
   it("keeps an allocation as basis points, not dollars", () => {
-    const p = mapProposal({ ...row, kind: "Allocate", recipient: "0x0000000000000000000000000000000000000000", amount: "2500" }, new Map());
+    const p = mapProposal({ ...row, kind: "Allocate", recipient: ZERO_ADDRESS, amount: "2500" }, new Map());
     expect(p).toMatchObject({ kind: "Allocate", amount: 2500n });
     expect(p.recipientName).toBeUndefined();
   });
@@ -224,7 +231,7 @@ describe("mapActivity", () => {
   });
 
   it("keeps the transaction, so the feed can link to it on the explorer", () => {
-    const tx = "0x63d966d4da4c0a3c93f82d6fd8775e051f282e27157da3e0d0f004e0a92c18d7";
+    const tx = "63d966d4da4c0a3c93f82d6fd8775e051f282e27157da3e0d0f004e0a92c18d7";
     const a = mapActivity({ id: "5-3", creator_id: "1", actor: "0x1", kind: "Tip", amount: "5000000", refId: "9", text: "", timestamp: "1", txHash: tx }, new Map());
     expect(a.txHash).toBe(tx);
   });
@@ -335,7 +342,7 @@ describe("guild and clip rows", () => {
 
 describe("clipStats", () => {
   it("counts each author's clips, wins and what the won bounties paid", () => {
-    const a = "0xAbC0000000000000000000000000000000000001";
+    const a = sampleAddress("bard");
     const stats = clipStats([
       { author: a, won: true, paidOut: 10_000_000n },
       { author: a.toLowerCase(), won: false, paidOut: 25_000_000n },
@@ -345,5 +352,83 @@ describe("clipStats", () => {
       { author: a.toLowerCase(), clips: 2, won: 1, earned: 10_000_000n },
       { author: "0x2", clips: 1, won: 0, earned: 0n },
     ]);
+  });
+});
+
+describe("XLM tips", () => {
+  const xlmDeposit: DepositRow = { id: "6318614-1", asset: CONTRACTS.xlm, amount: "125000000", usdValue: "1500000" };
+  const usdcDeposit: DepositRow = { id: "6318614-2", asset: CONTRACTS.usd, amount: "10000000", usdValue: "10000000" };
+  const deposits = new Map([xlmDeposit, usdcDeposit].map((d) => [d.id, d]));
+  const tip = (refId: string, amount: string) =>
+    ({ id: `a-${refId}`, creator_id: "1", actor: sampleAddress("alice"), kind: "Tip" as const, amount, refId, text: "gm", timestamp: "1" });
+
+  it("xlm_deposit_shows_xlm_and_usd", () => {
+    const a = mapActivity(tip(xlmDeposit.id, "1500000"), new Map(), deposits);
+    expect(a.xlm).toBe(125_000_000n);
+    expect(a.amount).toBe(1_500_000n);
+    expect(tipAmountText(a)).toBe("12.5 XLM (≈ $1.50)");
+  });
+
+  it("a USDC tip stays a dollar amount, with or without its deposit", () => {
+    const withDeposit = mapActivity(tip(usdcDeposit.id, "10000000"), new Map(), deposits);
+    expect(withDeposit.xlm).toBeUndefined();
+    expect(tipAmountText(withDeposit)).toBe("$10");
+    // the deposit lookup is optional: an index without it still shows the USD value
+    const bare = mapActivity(tip("missing", "5000000"), new Map());
+    expect(bare.xlm).toBeUndefined();
+    expect(tipAmountText(bare)).toBe("$5");
+  });
+
+  it("the deposit's usdValue is the amount shown", () => {
+    const a = mapActivity(tip(xlmDeposit.id, "0"), new Map(), deposits);
+    expect(a.amount).toBe(1_500_000n);
+  });
+
+  it("only a Tip takes a deposit's asset, even when another row's refId matches a deposit id", () => {
+    const backed = mapActivity({ ...tip(xlmDeposit.id, "25000000"), kind: "QuestBacked" }, new Map(), deposits);
+    expect(backed.xlm).toBeUndefined();
+    expect(backed.amount).toBe(25_000_000n);
+  });
+
+  it("totals_use_usd_value", () => {
+    // one $10 USDC tip and 20 XLM worth $2.339049: the account tipped $12.339049, not 20 XLM read as dollars
+    const tips = [
+      mapMyTip({ amount: "10000000", usdValue: "10000000", memo: "gm", timestamp: "10" }),
+      mapMyTip({ amount: "200000000", usdValue: "2339049", memo: "xlm tip", timestamp: "20" }),
+    ];
+    expect(tips[1]).toEqual({ amount: 2_339_049n, memo: "xlm tip", at: 20_000 });
+    expect(tips.reduce((sum, t) => sum + t.amount, 0n)).toBe(12_339_049n);
+    // a creator's totals come from the index in USD already (USDC and XLM tips together)
+    const c = mapCreator({ ...creatorRow, totalReceived: "17339049" });
+    expect(c.totalReceived).toBe(17_339_049n);
+    expect(c.creatorBalance).toBe(9_800_000n);
+    expect(c.creatorBalanceXlm).toBe(180_000_000n);
+  });
+
+  it("an index from before the XLM buckets reads as no XLM", () => {
+    const { creatorBalanceXlm: _gone, ...old } = creatorRow;
+    expect(mapCreator(old).creatorBalanceXlm).toBe(0n);
+  });
+});
+
+describe("feed amounts", () => {
+  const row = (kind: ActivityRow["kind"], amount: string, text: string) =>
+    mapActivity({ id: "f", creator_id: "1", actor: sampleAddress("carol"), kind, amount, refId: "1", text, timestamp: "1" }, new Map());
+
+  it("an XLM treasury payout shows its XLM text and never a $0.00 badge", () => {
+    const payout = row("TreasurySpent", "0", "Community treasury payout of 12.5 XLM");
+    expect(activityBadge(payout)).toBeNull();
+    expect(payout.text).toBe("Community treasury payout of 12.5 XLM");
+  });
+
+  it("a USDC payout keeps its dollar badge", () => {
+    expect(activityBadge(row("TreasurySpent", "1000000", "Community treasury payout"))).toBe("$1");
+  });
+
+  it("weights and proposal amounts are not dollars, and a tip carries its amount in the sentence instead", () => {
+    expect(activityBadge(row("ProposalVoted", "40", "voted for"))).toBeNull();
+    expect(activityBadge(row("ProposalCreated", "20000000", "Clip bounty"))).toBeNull();
+    expect(activityBadge(row("Tip", "5000000", "gg"))).toBeNull();
+    expect(activityBadge(row("QuestBacked", "25000000", "backed"))).toBe("$25");
   });
 });

@@ -130,11 +130,11 @@ export interface StudioApi {
     queueSplit: (split: Split) => Async<Result>;
     /** Makes a queued split current once its 24 hour notice is over (the sample applies it by itself). */
     applySplit: () => Async<Result>;
-    /** `who` is a handle in the sample and an account address (0x...) on the real record. */
+    /** `who` is a handle in the sample and an account address (G… or C…) on the real record. */
     addModerator: (who: string) => Async<Result>;
     removeModerator: (who: string) => Async<Result>;
-    /** Moves everything the creator has earned out to their own account. */
-    withdraw: () => Async<Result>;
+    /** Moves everything the creator has earned in one asset (USDC unless asked for XLM) out to their own account. */
+    withdraw: (asset?: "usdc" | "xlm") => Async<Result>;
     /**
      * Posts a clip bounty. A reward above zero comes from the creator's own account and is held by
      * the clip board; zero waits for the community to fund it.

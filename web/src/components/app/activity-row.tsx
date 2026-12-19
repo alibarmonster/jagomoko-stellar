@@ -2,9 +2,9 @@
 
 import * as React from "react";
 import { cn } from "@/lib/utils/cn";
-import { formatUsd } from "@/lib/utils/money";
 import { EXPLORER, explorerTx } from "@/lib/chain/config";
 import type { Activity, ActivityKind } from "@/lib/data/types";
+import { activityBadge, tipAmountText } from "@/lib/data/activity-display";
 import { Avatar } from "@/components/ui/avatar";
 import { ExplorerLink } from "@/components/ui/explorer-link";
 import { RelativeTime } from "@/components/ui/relative-time";
@@ -23,9 +23,6 @@ const ACTOR_LED: ReadonlySet<ActivityKind> = new Set<ActivityKind>([
   "BountyWon",
 ]);
 
-/** Amounts that are not dollars: a vote's weight (or, on a proposal, money already shown in its text). */
-const NO_AMOUNT: ReadonlySet<ActivityKind> = new Set<ActivityKind>(["ProposalCreated", "ProposalVoted", "ClipVoted"]);
-
 /**
  * One line of the live feed. The sentence comes from the indexer already
  * sanitized and is rendered strictly as text — never as HTML.
@@ -36,7 +33,8 @@ export function ActivityRow({ item, className }: { item: Activity; className?: s
   // rows indexed before names moved off chain still start with the name
   const startsWithName = item.text.startsWith(name);
   const actorLed = ACTOR_LED.has(item.kind) && !startsWithName;
-  const showAmount = item.amount > 0n && !NO_AMOUNT.has(item.kind);
+  // no badge for a row without a USD value (an XLM payout says its XLM amount in the text)
+  const badge = activityBadge(item);
 
   return (
     <li className={cn("flex items-start gap-3 py-3", className)}>
@@ -46,7 +44,7 @@ export function ActivityRow({ item, className }: { item: Activity; className?: s
           {isTip ? (
             <>
               <span className="font-medium text-ink">{name}</span> tipped{" "}
-              <span className="font-mono text-ink tnum">{formatUsd(item.amount)}</span>
+              <span className="font-mono text-ink tnum">{tipAmountText(item)}</span>
             </>
           ) : actorLed ? (
             <>
@@ -73,9 +71,7 @@ export function ActivityRow({ item, className }: { item: Activity; className?: s
           ) : null}
         </p>
       </div>
-      {showAmount && !isTip ? (
-        <span className="mt-0.5 shrink-0 rounded-xs bg-sunken px-1.5 py-0.5 font-mono text-2xs text-ink tnum">{formatUsd(item.amount)}</span>
-      ) : null}
+      {badge ? <span className="mt-0.5 shrink-0 rounded-xs bg-sunken px-1.5 py-0.5 font-mono text-2xs text-ink tnum">{badge}</span> : null}
     </li>
   );
 }

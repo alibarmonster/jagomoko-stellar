@@ -2,6 +2,9 @@
 
 import * as React from "react";
 import { formatUsd, usd, type Usd } from "@/lib/utils/money";
+import { formatXlm, parseXlm } from "@/lib/utils/xlm";
+import { xlmTipCheck } from "@/lib/tips/xlm-quote";
+import { tipAmountText } from "@/lib/data/activity-display";
 import type { Split } from "@/lib/domain/outcomes";
 import { cleanText, LIMITS } from "@/lib/utils/sanitize";
 import { sleep } from "@/lib/utils/sleep";
@@ -14,14 +17,27 @@ import { Field, FieldError, Input } from "@/components/ui/field";
 import { SplitBar } from "@/components/ui/progress";
 import { SlideToConfirm } from "@/components/ui/slide-to-confirm";
 import { Switch } from "@/components/ui/switch";
+import { SquishSwitch } from "@/components/ui/squish-switch";
 import { useToast } from "@/components/ui/toast";
 import { useSession } from "@/components/session";
 import { useWeb3 } from "@/components/experience";
 import { useEffectiveSplit } from "@/components/studio/studio-store";
+import { useXlmQuote } from "@/hooks/use-xlm-quote";
 import { AuthDialog } from "./auth-dialog";
 import { useCelebrate } from "./reward";
 
-/** Tip the creator. The split is shown for the exact amount before you press the button. */
+/** Digits and a single dot, at most 7 decimals (a stroop): what the XLM amount field accepts. */
+function xlmInput(raw: string): string {
+  let t = raw.replace(/[^\d.]/g, "");
+  const dot = t.indexOf(".");
+  if (dot !== -1) t = t.slice(0, dot + 1) + t.slice(dot + 1).replace(/\./g, "").slice(0, 7);
+  return t.slice(0, 20);
+}
+
+/**
+ * Tip the creator, in USDC (practice gold) or XLM. The split is shown for the exact amount before you
+ * press the button; an XLM amount is priced first ("≈ $x.xx") and must be worth $1 to $100.
+ */
 export function TipPanel({
   creatorId,
   creatorName,
@@ -42,29 +58,46 @@ export function TipPanel({
   const web3 = useWeb3();
   const celebrate = useCelebrate();
   const { push } = useToast();
+  const [asset, setAsset] = React.useState<"usdc" | "xlm">("usdc");
   const [amount, setAmount] = React.useState<Usd | null>(usd(5));
+  const [xlmText, setXlmText] = React.useState("10");
   const [memo, setMemo] = React.useState("");
   const [anonymous, setAnonymous] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
 
+  const xlm = asset === "xlm";
+  const stroops = xlm ? parseXlm(xlmText) : null;
+  const quote = useXlmQuote(stroops, session.mode === "sample");
+  // only a quote for the amount in the field counts (the field may have just changed)
+  const xlmCheck = xlmTipCheck(quote, stroops);
+  const fresh = quote.status === "ok" && quote.stroops === stroops ? quote : null;
+
   const ready = session.signedIn && session.hasCharacter;
-  const short = amount !== null && session.state.balance < amount;
+  const short = !xlm && amount !== null && session.state.balance < amount;
   const cleaned = cleanText(memo, LIMITS.memo);
+  // what the tip is worth in dollars: the split, the XP and the vault's bounds all go by it
+  const worth: Usd | null = xlm ? (fresh?.usd ?? null) : amount;
+  // "12.5 XLM" on the button, "12.5 XLM (≈ $1.50)" once sent
+  const xlmLabel = stroops !== null ? `${formatXlm(stroops)} XLM` : "";
 
   /** The slider's confirm: true when the tip went through. */
   async function send(): Promise<boolean> {
-    if (amount === null) return false;
+    if (xlm ? stroops === null || !xlmCheck.ok : amount === null) return false;
     setError(null);
     if (session.mode === "sample") await sleep(600);
-    const r = await session.actions.tip(creatorId, amount, memo, { anonymous });
+    const r =
+      xlm && stroops !== null && xlmCheck.ok
+        ? await session.actions.tipXlm(creatorId, { stroops, usd: xlmCheck.usd }, memo, { anonymous })
+        : await session.actions.tip(creatorId, amount!, memo, { anonymous });
     if (!r.ok) {
       setError(r.error);
       return false;
     }
     setMemo("");
+    const sent = xlm && stroops !== null && xlmCheck.ok ? tipAmountText({ amount: xlmCheck.usd, xlm: stroops }) : formatUsd(amount!);
     push({
       tone: "success",
-      title: `Sent ${formatUsd(amount)} to ${creatorName}${anonymous ? " anonymously" : ""}`,
+      title: `Sent ${sent} to ${creatorName}${anonymous ? " anonymously" : ""}`,
       description: "Your tip was split between the creator and the community.",
       action: viewTx(r.tx),
     });
@@ -78,7 +111,49 @@ export function TipPanel({
         <h2 className="text-lg text-ink">Tip {creatorName}</h2>
         <p className="mt-0.5 text-sm text-muted">Every tip splits instantly, and the split is public.</p>
 
-        <AmountPicker value={amount} onChange={setAmount} id={`${uid}-amount`} className="mt-4" />
+        <div className="mt-4 flex items-center justify-between gap-3">
+          <span className="text-sm font-medium text-ink">Tip in</span>
+          <SquishSwitch
+            checked={xlm}
+            onCheckedChange={(on) => setAsset(on ? "xlm" : "usdc")}
+            label="Tip in XLM instead of USDC"
+            offLabel="USDC"
+            onLabel="XLM"
+            offHint="Practice gold (mock USDC)"
+            onHint="Native XLM, priced in dollars by the Reflector oracle"
+          />
+        </div>
+
+        {xlm ? (
+          <div className="mt-4">
+            <label htmlFor={`${uid}-xlm`} className="mb-1.5 block text-sm font-medium text-ink">
+              Amount
+            </label>
+            <Input
+              id={`${uid}-xlm`}
+              suffixText="XLM"
+              inputMode="decimal"
+              autoComplete="off"
+              placeholder="0"
+              value={xlmText}
+              onChange={(e) => setXlmText(xlmInput(e.target.value))}
+              invalid={quote.status === "error" || (fresh !== null && !xlmCheck.ok)}
+              aria-describedby={`${uid}-xlm-quote`}
+              className="max-w-[12rem]"
+            />
+            <p id={`${uid}-xlm-quote`} className="mt-1.5 font-mono text-xs text-subtle tnum" aria-live="polite">
+              {fresh
+                ? `≈ ${formatUsd(fresh.usd, { cents: "always" })}${xlmCheck.ok ? "" : ` · ${xlmCheck.reason}`}`
+                : stroops === null
+                  ? "Worth $1 to $100 per tip."
+                  : xlmCheck.ok
+                    ? null
+                    : xlmCheck.reason}
+            </p>
+          </div>
+        ) : (
+          <AmountPicker value={amount} onChange={setAmount} id={`${uid}-amount`} className="mt-4" />
+        )}
 
         <Field
           label="Say something (optional)"
@@ -109,13 +184,15 @@ export function TipPanel({
           </span>
         </label>
 
-        {amount !== null ? (
+        {worth !== null ? (
           <div className="mt-4 rounded-md bg-sunken p-3">
-            <p className="mb-2 text-xs text-subtle">Your {formatUsd(amount, { cents: "always" })} goes to</p>
-            <SplitBar split={split} amount={amount} />
+            <p className="mb-2 text-xs text-subtle">
+              Your {xlm ? `${xlmLabel} (≈ ${formatUsd(worth, { cents: "always" })})` : formatUsd(worth, { cents: "always" })} goes to
+            </p>
+            <SplitBar split={split} amount={worth} />
             {session.state.character ? (
               <p className="mt-2.5 font-mono text-2xs text-subtle">
-                You earn <span className="text-signal-ink tnum">+{xpForTip(amount).toString()} XP</span>
+                You earn <span className="text-signal-ink tnum">+{xpForTip(worth).toString()} XP</span>
               </p>
             ) : null}
           </div>
@@ -127,12 +204,21 @@ export function TipPanel({
           {!session.ready ? (
             <div className="h-12" aria-hidden />
           ) : ready ? (
-            <SlideToConfirm
-              label={amount === null ? "Pick an amount" : short ? "Not enough practice gold" : `Slide to tip ${formatUsd(amount)}`}
-              doneLabel={`Sent ${formatUsd(amount ?? 0n)}`}
-              disabled={amount === null || short}
-              onConfirm={send}
-            />
+            xlm ? (
+              <SlideToConfirm
+                label={xlmCheck.ok ? `Slide to tip ${xlmLabel}` : xlmCheck.reason}
+                doneLabel={`Sent ${xlmLabel}`}
+                disabled={!xlmCheck.ok || stroops === null}
+                onConfirm={send}
+              />
+            ) : (
+              <SlideToConfirm
+                label={amount === null ? "Pick an amount" : short ? "Not enough practice gold" : `Slide to tip ${formatUsd(amount)}`}
+                doneLabel={`Sent ${formatUsd(amount ?? 0n)}`}
+                disabled={amount === null || short}
+                onConfirm={send}
+              />
+            )
           ) : (
             <AuthDialog
               trigger={

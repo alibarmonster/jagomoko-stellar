@@ -146,12 +146,12 @@ export default function ChainStudioProvider({ children }: { children: React.Reac
         return run((calls) => calls.setModerator(id, who, false));
       },
 
-      async withdraw() {
+      async withdraw(asset = "usdc") {
         const id = realmId();
         const to = latest.current.address;
         if (id === null) return fail(needRealm);
         if (!to || !isStellarAddress(to)) return fail("Your account is still starting. Try again in a moment.");
-        return run((calls) => calls.withdrawEarnings(id, to));
+        return run((calls) => (asset === "xlm" ? calls.withdrawCreator(id, CONTRACTS.xlm, to) : calls.withdrawEarnings(id, to)));
       },
 
       async createBounty({ title, reward, clipMinutes, voteMinutes }) {

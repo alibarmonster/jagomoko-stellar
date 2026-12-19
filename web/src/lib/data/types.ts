@@ -25,6 +25,9 @@ export interface Creator extends Split {
   creatorBalance: Usd;
   treasuryBalance: Usd;
   communityBalance: Usd;
+  /** the creator's XLM bucket in the vault, in stroops (7 decimals); XLM tips split in XLM */
+  creatorBalanceXlm: bigint;
+  /** USD value of every tip, USDC and XLM together */
   totalReceived: Usd;
   tipCount: number;
   createdAt: number;
@@ -173,7 +176,10 @@ export interface Activity {
   actorRole?: Role;
   actorLevel?: number;
   kind: ActivityKind;
+  /** USD (6 decimals); for a tip in XLM, its USD value when it was sent */
   amount: Usd;
+  /** a tip sent in XLM: the XLM amount, in stroops (live data reads it from the tip's Deposit) */
+  xlm?: bigint;
   refId: string;
   /** already sanitized by the indexer — render as plain text only */
   text: string;

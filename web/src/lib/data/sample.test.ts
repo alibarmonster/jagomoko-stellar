@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { levelForXp } from "../domain/xp";
 import { StrKey } from "@stellar/stellar-sdk";
 import { buildSampleWorld, sampleAddress } from "./sample";
+import { tipAmountText } from "./activity-display";
 
 describe("sample world", () => {
   const w = buildSampleWorld(1_760_000_000_000);
@@ -41,5 +42,17 @@ describe("sample world", () => {
 
   it("proof links in the sample are all plain https", () => {
     for (const q of w.quests) if (q.proofUrl) expect(q.proofUrl.startsWith("https://")).toBe(true);
+  });
+
+  it("has an XLM tip and an XLM balance, so the demo shows both", () => {
+    const xlmTips = w.activity.filter((a) => a.kind === "Tip" && a.xlm !== undefined);
+    expect(xlmTips.length).toBeGreaterThan(0);
+    for (const t of xlmTips) expect(tipAmountText(t)).toMatch(/^[\d,]+(\.\d+)? XLM \(≈ \$\d+\.\d\d\)$/);
+    expect(w.creator.creatorBalanceXlm).toBeGreaterThan(0n);
+  });
+
+  it("every account in it is a Stellar account", () => {
+    const accounts = [w.creator.owner, ...w.players.map((p) => p.id), ...w.activity.map((a) => a.actor)];
+    for (const a of accounts) expect(StrKey.isValidEd25519PublicKey(a), a).toBe(true);
   });
 });

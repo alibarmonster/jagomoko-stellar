@@ -3,6 +3,7 @@ import { scValToNative, StrKey, type xdr } from "@stellar/stellar-sdk";
 import { createCalls, toId, type Call } from "./calls";
 import { liveFlags, parseContracts, type Contracts } from "./config";
 import { usd } from "../utils/money";
+import { FriendlyError } from "./errors";
 
 /** A valid contract id (C…) per number, and a viewer account (G…). */
 const cid = (n: number) => StrKey.encodeContract(Buffer.alloc(32, n));
@@ -117,6 +118,11 @@ describe("character, claims and disputes", () => {
 
   it("claims practice gold from PracticeFaucet, to the viewer", () => {
     expect(only(calls.faucet())).toEqual({ contract: C.practiceFaucet, method: "claim", args: [VIEWER], types: ["address"] });
+  });
+
+  it("refuses to build a faucet claim when no PracticeFaucet is deployed (no call to an empty contract id)", () => {
+    const noFaucet = createCalls({ ...C, practiceFaucet: "" }, VIEWER);
+    expect(() => noFaucet.faucet()).toThrow(new FriendlyError("Practice gold isn't switched on yet."));
   });
 });
 

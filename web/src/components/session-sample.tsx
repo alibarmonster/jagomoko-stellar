@@ -114,6 +114,20 @@ export function SampleSessionProvider({ children }: { children: React.ReactNode 
         return { ok: true, value: reward };
       },
 
+      tipXlm(_creatorId, xlm, memo) {
+        const s = ref.current;
+        if (!s.character) return { ok: false, error: "Create your character first." };
+        // the sample world keeps no XLM balance: the tip earns XP for its dollar value and moves no practice gold
+        const { character, reward } = grant(s.character, xpForTip(xlm.usd));
+        commit({
+          ...s,
+          character,
+          tips: [{ amount: xlm.usd, memo: cleanText(memo, LIMITS.memo).value, at: Date.now() }, ...s.tips].slice(0, 40),
+          xpLog: logXp(s, "Tip", reward.xp),
+        });
+        return { ok: true, value: reward };
+      },
+
       backQuest(questId, amount) {
         const s = ref.current;
         if (!s.character) return { ok: false, error: "Create your character first." };

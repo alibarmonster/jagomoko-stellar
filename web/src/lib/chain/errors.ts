@@ -168,7 +168,7 @@ function nameIn(contract: ErrorContract | "xlm", code: number): string | undefin
  * a contract in the text, the one a read was sent to (`contractId`), then the contract that was called.
  * With no contract at all, a code is used only when every contract agrees on what it means.
  */
-function contractMessage(text: string, contractId: string | undefined): string | undefined {
+function contractError(text: string, contractId: string | undefined): { name: string; contract?: ErrorContract | "xlm" } | undefined {
   const codeMatch = /Error\(Contract, ?#(\d+)\)/.exec(text);
   if (!codeMatch) return undefined;
   const code = Number(codeMatch[1]);
@@ -188,8 +188,19 @@ function contractMessage(text: string, contractId: string | undefined): string |
     const names = new Set((Object.keys(CONTRACT_ERRORS) as ErrorContract[]).map((c) => nameIn(c, errorCode)).filter(Boolean));
     name = names.size === 1 ? [...names][0] : undefined;
   }
-  if (!name) return undefined;
-  return (contract && BY_CONTRACT_NAME[contract]?.[name]) ?? BY_NAME[name];
+  return name ? { name, contract } : undefined;
+}
+
+function contractMessage(text: string, contractId: string | undefined): string | undefined {
+  const found = contractError(text, contractId);
+  if (!found) return undefined;
+  return (found.contract && BY_CONTRACT_NAME[found.contract]?.[found.name]) ?? BY_NAME[found.name];
+}
+
+/** The contract error's name (e.g. "PriceStale"), found the same way friendlyError finds it; undefined if it is not one. */
+export function contractErrorName(error: unknown): string | undefined {
+  const { text, contractId } = inspect(error);
+  return contractError(text, contractId)?.name;
 }
 
 export function friendlyError(error: unknown): string {

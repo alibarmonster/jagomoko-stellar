@@ -1,5 +1,6 @@
 import { formatUsd, type Usd } from "../utils/money";
 import type { Activity } from "../data/types";
+import { tipAmountText } from "../data/activity-display";
 import type { TestKind } from "./test-alerts";
 import type { AlertEvent, OutcomeEvent } from "../../components/overlay/overlay-stage";
 
@@ -60,7 +61,8 @@ function alert(a: Activity, text: string, tier: AlertTier, ctx: OverlayContext, 
 export function overlayEvent(a: Activity, ctx: OverlayContext = {}): OverlayEvent | null {
   switch (a.kind) {
     case "Tip":
-      return alert(a, `tipped ${formatUsd(a.amount)}`, alertTier(a.amount), ctx, {
+      // a tip in XLM reads "tipped 12.5 XLM (≈ $1.50)"; its tier goes by the dollar value
+      return alert(a, `tipped ${tipAmountText(a)}`, alertTier(a.amount), ctx, {
         // what the tipper wrote, already cleaned by the indexer
         message: a.text || undefined,
         // every tip (a test one too) rings on stream

@@ -27,7 +27,7 @@ import { votingWeight } from "@/lib/domain/xp";
 import { load, save } from "@/lib/utils/persist";
 import { isStellarAddress } from "@/lib/chain/address";
 import { createCalls, toId, type Call, type CallBuilders } from "@/lib/chain/calls";
-import { CLIPS_LIVE, CONTRACTS, DEPLOYED, NETWORK_PASSPHRASE } from "@/lib/chain/config";
+import { CLIPS_LIVE, CONTRACTS, DEPLOYED, FAUCET_LIVE, NETWORK_PASSPHRASE } from "@/lib/chain/config";
 import { friendlyError } from "@/lib/chain/errors";
 import { readViewer, type ViewerChainState } from "@/lib/chain/reads";
 import { useSmartAccount } from "@/lib/wallet/use-smart-account";
@@ -315,6 +315,7 @@ function ChainSessionInner({ children }: { children: React.ReactNode }) {
       },
 
       async claimPracticeGold() {
+        if (!FAUCET_LIVE) return fail("Practice gold isn't switched on yet.");
         const sent = await sendAs((calls) => calls.faucet());
         if (!sent.ok) return sent;
         await settle(true, sent.value.blockNumber);
@@ -333,6 +334,21 @@ function ChainSessionInner({ children }: { children: React.ReactNode }) {
         if (!sent.ok) return sent;
         const reward = await settle(true, sent.value.blockNumber);
         commitMirror((m) => ({ ...log("Tip", reward.xp)(m), tips: [{ amount, memo: cleaned, at: Date.now() }, ...m.tips].slice(0, 40) }));
+        return sentOk(sent.value, reward);
+      },
+
+      async tipXlm(creatorId, xlm, memo, opts) {
+        const missing = needCharacter();
+        if (missing) return fail(missing);
+        const realm = toId(creatorId);
+        if (realm === null) return fail("We couldn't find that guild.");
+        if (xlm.stroops <= 0n) return fail("Enter an amount of XLM.");
+        const cleaned = cleanText(memo, LIMITS.memo).value;
+        // the vault pulls the XLM from the account and prices it itself; a short balance fails there
+        const sent = await sendAs((calls) => calls.tipXlm(realm, xlm.stroops, tipMemo(cleaned, opts?.anonymous === true)));
+        if (!sent.ok) return sent;
+        const reward = await settle(true, sent.value.blockNumber);
+        commitMirror((m) => ({ ...log("Tip", reward.xp)(m), tips: [{ amount: xlm.usd, memo: cleaned, at: Date.now() }, ...m.tips].slice(0, 40) }));
         return sentOk(sent.value, reward);
       },
 

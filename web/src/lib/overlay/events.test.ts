@@ -29,6 +29,12 @@ describe("overlayEvent", () => {
     expect(overlayEvent(act({ kind: "BattleJoined", amount: 0n }))?.alert?.text).toBe("picked a side");
   });
 
+  it("says a tip in XLM in XLM, with its dollar value, and sizes it by the dollars", () => {
+    const alert = overlayEvent(act({ kind: "Tip", amount: 30n * USD, xlm: 2_500_000_000n }))?.alert;
+    expect(alert?.text).toBe("tipped 250 XLM (≈ $30.00)");
+    expect(alert?.tier).toBe("party");
+  });
+
   it("does not claim a role or level for someone without a character", () => {
     const e = overlayEvent(act({ actorName: undefined, actorRole: undefined, actorLevel: undefined }));
     expect(e?.alert).toEqual({ name: "A viewer", role: undefined, level: undefined, text: "tipped $5", tier: "cheer", moko: true, jago: false, sound: "tip" });

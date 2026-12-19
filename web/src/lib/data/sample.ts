@@ -79,6 +79,8 @@ export function buildSampleWorld(now: number = Date.now()): World {
     // 40% of it went into the Community Pool (lib/domain/pool.ts SAMPLE_POOL)
     treasuryInvestedCost: usd(9.94),
     communityBalance: usd(16.06),
+    // 98% of Bob's 12.5 XLM tip below
+    creatorBalanceXlm: 122_500_000n,
     totalReceived: usd(1606.2),
     tipCount: 214,
     createdAt: now - 48 * DAY,
@@ -365,6 +367,8 @@ export function buildSampleWorld(now: number = Date.now()): World {
     act(7, 9 * MIN + 5 * SEC, undefined, "JuryCaseOpened", "Quest #2 goes to a jury of 3", 0n, "7"),
     act(8, 14 * MIN, "Bob", "ProposalVoted", "voted for", 0n, "1"),
     act(9, 21 * MIN, "Jun", "QuestBacked", "backed “No-death run of the Water Temple”", usd(15), "2"),
+    // a tip in XLM: 12.5 XLM at the sample price of $0.12 (lib/tips/xlm-quote.ts SAMPLE_XLM_PRICE)
+    { ...act(15, 26 * MIN, "Bob", "Tip", "gm from the XLM side", usd(1.5), "x4"), xlm: 125_000_000n },
     act(10, 33 * MIN, "Lena", "CharacterMinted", "joined as a Judge", 0n, "12"),
     act(11, 48 * MIN, "Faye", "Tip", "that 1v4 was unreal", usd(5), "x2"),
     act(12, 70 * MIN, undefined, "QuestCreated", "No-death run of the Water Temple", 0n, "2"),

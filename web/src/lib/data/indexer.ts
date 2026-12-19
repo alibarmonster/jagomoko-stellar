@@ -1,5 +1,5 @@
 /**
- * Server-only GraphQL client for the Envio indexer (Hasura). It never runs in the browser: the
+ * Server-only GraphQL client for the indexer (indexer-stellar, served by Hasura). It never runs in the browser: the
  * endpoint and any admin secret stay on the server, and the browser reads through our own
  * /api routes. Everything returned is already a view-model from ./types.
  */
@@ -13,6 +13,7 @@ import { EMPTY_MINE, type Mine } from "./mine";
 import {
   big,
   mapActivity,
+  mapMyTip,
   mapBattle,
   mapBounty,
   mapClip,
@@ -32,6 +33,7 @@ import {
   type ClipRow,
   type ClipStat,
   type CreatorRow,
+  type DepositRow,
   type JuryCaseRow,
   type MemberRow,
   type NameOf,
@@ -77,7 +79,7 @@ async function ask<T>(query: string, variables: Record<string, unknown>): Promis
 // ---- selections ---------------------------------------------------------------------------------
 
 const CREATOR = `id owner handle handleKey creatorBps treasuryBps communityBps pendingCreatorBps pendingTreasuryBps pendingCommunityBps
-  pendingEffectiveAt creatorBalance treasuryBalance treasuryInvestedCost communityBalance totalReceived tipCount createdAt`;
+  pendingEffectiveAt creatorBalance treasuryBalance treasuryInvestedCost communityBalance creatorBalanceXlm totalReceived tipCount createdAt`;
 const PLAYER = `id name role xp level totalTipped totalBacked totalWon battlesWon juryVotes enlisted createdAt`;
 const QUEST = `id creator_id title goalDeadline pool backers status proposedVerdict proposer proofUrl challengeDeadline disputer juryCase_id
   toCreatorVault toTreasury refundable createdAt resolvedAt creator { handle }`;
@@ -148,6 +150,19 @@ async function fetchTopBackers(questIds: string[], names: NameOf): Promise<Map<s
   return out;
 }
 
+/**
+ * The Deposits behind a list of tips, by id (a Tip's refId), for their asset and XLM amount. A feed
+ * row carries only the USD value; the Deposit says whether it was sent in XLM, and how much.
+ */
+async function fetchDeposits(ids: string[]): Promise<Map<string, DepositRow>> {
+  if (ids.length === 0) return new Map();
+  const d = await gql<{ Deposit: DepositRow[] }>(
+    `query TipAssets($ids: [String!]!) { Deposit(where: { id: { _in: $ids } }) { id asset amount usdValue } }`,
+    { ids },
+  );
+  return new Map(d.Deposit.map((r) => [r.id, r]));
+}
+
 // ---- one realm ----------------------------------------------------------------------------------
 
 /** The world of one realm, found by the handle in its address. Null if there is no such realm. */
@@ -210,7 +225,8 @@ export async function fetchRealm(handleKey: string): Promise<World | null> {
   for (const q of lists.Quest) markets.set(`Quest:${q.id}`, q);
   for (const b of lists.Battle) markets.set(`Battle:${b.id}`, b);
 
-  const [guild, bounties, backers] = await Promise.all([
+  const tipIds = lists.Activity.filter((a) => a.kind === "Tip").map((a) => a.refId);
+  const [guild, bounties, backers, deposits] = await Promise.all([
     optional("guild", () => fetchGuild(creatorRow.id, names, 10), EMPTY_GUILD),
     optional("clip bounties", () => fetchBounties(creatorRow.id, 10), [] as Bounty[]),
     optional(
@@ -222,6 +238,8 @@ export async function fetchRealm(handleKey: string): Promise<World | null> {
         ),
       new Map<string, NonNullable<Quest["topBackers"]>>(),
     ),
+    // without them every tip still shows its USD value
+    optional("tip assets", () => fetchDeposits(tipIds), new Map<string, DepositRow>()),
   ]);
 
   const creator: Creator = mapCreator(creatorRow);
@@ -233,7 +251,7 @@ export async function fetchRealm(handleKey: string): Promise<World | null> {
     battles: lists.Battle.map(mapBattle),
     juryCases: lists.JuryCase.map((c) => mapJuryCase(c, markets.get(`${c.marketType}:${c.marketId}`))),
     proposals: lists.Proposal.map((p) => mapProposal(p, nameMap)),
-    activity: lists.Activity.map((a) => mapActivity(a, byId)),
+    activity: lists.Activity.map((a) => mapActivity(a, byId, deposits)),
     protocol: mapProtocol(lists.Protocol[0], lists.done.length),
     guild,
     bounties,
@@ -439,7 +457,7 @@ export async function fetchMine(address: string): Promise<Mine> {
     JuryVote: { juryCase_id: string; verdict: "Yes" | "No" | "None" | "Invalid" }[];
     ProposalVote: { proposal_id: string; support: boolean; weight: string }[];
     Quest: { id: string }[];
-    Deposit: { amount: string; memo: string; timestamp: string }[];
+    Deposit: { amount: string; usdValue: string; memo: string; timestamp: string }[];
     XPEvent: { delta: string; kind: string; timestamp: string }[];
     chain_metadata: { latest_processed_block: number }[];
   }>(
@@ -449,7 +467,7 @@ export async function fetchMine(address: string): Promise<Mine> {
       JuryVote(where: { juror: { _eq: $a } }) { juryCase_id verdict }
       ProposalVote(where: { voter: { _eq: $a } }) { proposal_id support weight }
       Quest(where: { disputer: { _eq: $a } }) { id }
-      Deposit(where: { from: { _eq: $a } }, order_by: { timestamp: desc }, limit: 40) { amount memo timestamp }
+      Deposit(where: { from: { _eq: $a } }, order_by: { timestamp: desc }, limit: 40) { amount usdValue memo timestamp }
       XPEvent(where: { player_id: { _eq: $a }, delta: { _gt: "0" } }, order_by: { timestamp: desc }, limit: 40) { delta kind timestamp }
       chain_metadata { latest_processed_block }
     }`,
@@ -471,7 +489,8 @@ export async function fetchMine(address: string): Promise<Mine> {
     mine.proposalVoteWeights[v.proposal_id] = big(v.weight);
   }
   for (const q of d.Quest) mine.disputes[q.id] = true;
-  mine.tips = d.Deposit.map((t) => ({ amount: big(t.amount), memo: t.memo, at: ms(t.timestamp) }));
+  // in USD, so XLM tips add up with USDC ones
+  mine.tips = d.Deposit.map(mapMyTip);
   Object.assign(mine, await optional("guild memberships", () => fetchMyGuilds(address), { guilds: [], clipVotes: {}, clipsSent: {} }));
   mine.xpLog = d.XPEvent.map((e) => ({ at: ms(e.timestamp), label: XP_LABEL[e.kind] ?? "XP", xp: big(e.delta) }));
   mine.processedBlock = d.chain_metadata[0]?.latest_processed_block ?? 0;

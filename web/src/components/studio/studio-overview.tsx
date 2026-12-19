@@ -4,6 +4,7 @@ import * as React from "react";
 import Link from "next/link";
 import { ArrowRight, CheckCircle2, Clock } from "lucide-react";
 import { formatInt, formatUsd, usd } from "@/lib/utils/money";
+import { formatXlm } from "@/lib/utils/xlm";
 import { routes } from "@/lib/routing/routes";
 import type { Activity, Battle, Creator, Quest } from "@/lib/data/types";
 import { Button, ButtonLink } from "@/components/ui/button";
@@ -18,14 +19,28 @@ import { usePending } from "@/hooks/use-pending";
 import { viewTx } from "@/lib/chain/explorer";
 import { resolveBattles, resolveQuests, useEffectiveSplit, useStudio, useStudioView } from "./studio-store";
 
-function StatCard({ label, value, hint, action }: { label: string; value: React.ReactNode; hint?: string; action?: React.ReactNode }) {
+function StatCard({ label, value, hint, action, children }: { label: string; value: React.ReactNode; hint?: string; action?: React.ReactNode; children?: React.ReactNode }) {
   return (
     <Card className="flex flex-col p-4">
       <p className="text-xs text-subtle">{label}</p>
       <p className="mt-1 font-mono text-2xl text-ink tnum">{value}</p>
       {hint ? <p className="mt-1 text-xs text-muted">{hint}</p> : null}
       {action ? <div className="mt-3">{action}</div> : null}
+      {children}
     </Card>
+  );
+}
+
+/** A second balance inside a card, in another asset: label, amount and its own action. */
+function BalanceRow({ label, value, action }: { label: string; value: React.ReactNode; action?: React.ReactNode }) {
+  return (
+    <div className="mt-3 flex flex-wrap items-end justify-between gap-2 border-t border-line pt-3">
+      <div>
+        <p className="text-xs text-subtle">{label}</p>
+        <p className="mt-1 font-mono text-lg text-ink tnum">{value}</p>
+      </div>
+      {action}
+    </div>
   );
 }
 
@@ -54,6 +69,18 @@ export function StudioOverview({
   const split = useEffectiveSplit();
   const view = useStudioView();
   const { pending: withdrawing, run } = usePending();
+  const { pending: withdrawingXlm, run: runXlm } = usePending();
+
+  /** Withdraws one asset's balance and says how it went. */
+  const withdraw = (asset: "usdc" | "xlm") => async () => {
+    const r = await studio.actions.withdraw(asset);
+    if (!r.ok) return push({ tone: "danger", title: "Couldn’t withdraw", description: r.error });
+    push(
+      view.live
+        ? { tone: "success", title: "Withdrawn", description: "Your earnings are in your account now.", action: viewTx(r.tx) }
+        : { tone: "success", title: "Withdrawal started", description: "Sample data: no money moved." },
+    );
+  };
 
   const allQuests = resolveQuests(quests, studio.state, now);
   const allBattles = resolveBattles(battles, studio.state, now);
@@ -100,22 +127,30 @@ export function StudioOverview({
               variant="secondary"
               loading={withdrawing}
               disabled={view.live && creator.creatorBalance === 0n}
-              onClick={() =>
-                run(async () => {
-                  const r = await studio.actions.withdraw();
-                  if (!r.ok) return push({ tone: "danger", title: "Couldn’t withdraw", description: r.error });
-                  push(
-                    view.live
-                      ? { tone: "success", title: "Withdrawn", description: "Your earnings are in your account now.", action: viewTx(r.tx) }
-                      : { tone: "success", title: "Withdrawal started", description: "Sample data: no money moved." },
-                  );
-                })
-              }
+              onClick={() => run(withdraw("usdc"))}
             >
               Withdraw
             </Button>
           }
-        />
+        >
+          {/* XLM tips split in XLM, so the creator's XLM is its own balance, withdrawn on its own */}
+          <BalanceRow
+            label="XLM"
+            value={formatXlm(creator.creatorBalanceXlm)}
+            action={
+              <Button
+                size="sm"
+                variant="secondary"
+                aria-label="Withdraw XLM"
+                loading={withdrawingXlm}
+                disabled={view.live && creator.creatorBalanceXlm === 0n}
+                onClick={() => runXlm(withdraw("xlm"))}
+              >
+                Withdraw
+              </Button>
+            }
+          />
+        </StatCard>
         <StatCard label="Community treasury" value={formatUsd(creator.treasuryBalance, { cents: "always" })} hint="Voted on by your supporters" />
         <StatCard label="Community fund" value={formatUsd(creator.communityBalance, { cents: "always" })} hint="Juror fees and bounties" />
         <StatCard label="Tips received" value={formatInt(creator.tipCount)} hint={`${formatUsd(creator.totalReceived)} in total`} />

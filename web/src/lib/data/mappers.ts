@@ -5,8 +5,10 @@
  *    and epoch MILLISECONDS
  *  - text fields were already sanitized by the indexer, so they are shown as-is (as plain text)
  */
+import { CONTRACTS } from "../chain/config";
 import type { Role } from "../domain/roles";
 import type { ClipPlatform } from "../utils/sanitize";
+import type { Usd } from "../utils/money";
 import type {
   Activity,
   ActivityKind,
@@ -56,6 +58,8 @@ export interface CreatorRow {
   treasuryBalance: Big;
   treasuryInvestedCost?: Big;
   communityBalance: Big;
+  /** stroops; missing in an index from before XLM tips */
+  creatorBalanceXlm?: Big;
   totalReceived: Big;
   tipCount: number;
   createdAt: Big;
@@ -167,6 +171,22 @@ export interface ActivityRow {
   txHash?: string | null;
 }
 
+/** The part of a tip's Deposit the feed needs: `amount` is in `asset` units (stroops for XLM), `usdValue` USD. */
+export interface DepositRow {
+  id: string;
+  asset: string;
+  amount: Big;
+  usdValue: Big;
+}
+
+/** One of an account's own tips (its history on the "me" page). */
+export interface MyTipRow {
+  amount: Big;
+  usdValue: Big;
+  memo: string;
+  timestamp: Big;
+}
+
 export interface MemberRow {
   id: string;
   creator_id: string;
@@ -258,6 +278,7 @@ export function mapCreator(r: CreatorRow): Creator {
     // the indexer tracks the liquid part; money put to work counts at what it cost (earned yield shows once it is pulled back out)
     treasuryBalance: big(r.treasuryBalance) + big(r.treasuryInvestedCost),
     communityBalance: big(r.communityBalance),
+    creatorBalanceXlm: big(r.creatorBalanceXlm),
     totalReceived: big(r.totalReceived),
     tipCount: r.tipCount,
     createdAt: ms(r.createdAt),
@@ -358,10 +379,16 @@ export function mapProposal(r: ProposalRow, names: ReadonlyMap<string, string>):
   };
 }
 
-export function mapActivity(r: ActivityRow, players: ReadonlyMap<string, Player>): Activity {
+/**
+ * `deposits` holds the Deposits of the tips in the list, by id: a Tip's `refId` points at its Deposit,
+ * which says what asset it was sent in. Its USD value is the amount shown; an XLM tip also keeps
+ * its XLM amount. Without its Deposit a tip shows the USD amount the feed row carries.
+ */
+export function mapActivity(r: ActivityRow, players: ReadonlyMap<string, Player>, deposits: ReadonlyMap<string, DepositRow> = new Map()): Activity {
   // an anonymous tip never takes the name, role or level of any player, whatever `actor` holds
   const anonymous = r.anonymous === true;
   const actor = anonymous ? undefined : players.get(r.actor);
+  const deposit = r.kind === "Tip" ? deposits.get(r.refId) : undefined;
   return {
     id: r.id,
     creatorId: r.creator_id ?? "",
@@ -371,12 +398,18 @@ export function mapActivity(r: ActivityRow, players: ReadonlyMap<string, Player>
     actorLevel: actor?.level,
     anonymous: anonymous || undefined,
     kind: r.kind,
-    amount: big(r.amount),
+    amount: deposit ? big(deposit.usdValue) : big(r.amount),
+    xlm: deposit && CONTRACTS.xlm && deposit.asset === CONTRACTS.xlm ? big(deposit.amount) : undefined,
     refId: r.refId,
     text: r.kind === "BattleResolved" ? battleResultText(r.text) : r.text,
     timestamp: ms(r.timestamp),
     txHash: r.txHash ?? undefined,
   };
+}
+
+/** One of an account's tips. Its USD value counts, so XLM tips add up with USDC ones in dollars. */
+export function mapMyTip(r: MyTipRow): { amount: Usd; memo: string; at: number } {
+  return { amount: big(r.usdValue), memo: r.memo, at: ms(r.timestamp) };
 }
 
 /**

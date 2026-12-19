@@ -1,8 +1,6 @@
 import * as React from "react";
 import type { Role } from "@/lib/domain/roles";
 import { formatUsd, usd, type Usd } from "@/lib/utils/money";
-import { FAUCET_LIVE } from "@/lib/chain/config";
-import { SAMPLE_DATA } from "@/lib/config";
 import type { Split } from "@/lib/domain/outcomes";
 import type { Call } from "@/lib/chain/calls";
 import { levelForXp, levelProgress, votingWeight } from "@/lib/domain/xp";
@@ -15,9 +13,8 @@ import type { MyGuild } from "@/lib/data/mine";
  * Screens do not know which one they are talking to.
  */
 
-/** "Practice gold": what the testnet faucet gives. */
-/** One claim of practice gold: $100 from PracticeFaucet (and in the sample world), $10 from MockUSD before it is deployed. */
-export const PRACTICE_GOLD = FAUCET_LIVE || SAMPLE_DATA ? usd(100) : usd(10);
+/** "Practice gold": what the testnet faucet gives. One claim is $100 from PracticeFaucet (and in the sample world). */
+export const PRACTICE_GOLD = usd(100);
 export const JURY_MIN_LEVEL = 5;
 
 export interface SessionCharacter {
@@ -123,6 +120,11 @@ export interface SessionActions {
    * stream and in the feeds; XP and totals are unchanged and the account stays visible on chain.
    */
   tip: (creatorId: string, amount: Usd, memo: string, opts?: { anonymous?: boolean }) => Async<Result<Reward>>;
+  /**
+   * Tip a realm in XLM. `xlm.stroops` is what is sent; `xlm.usd` is its quoted USD value (the vault
+   * prices it again when it lands, and refuses it outside $1-$100).
+   */
+  tipXlm: (creatorId: string, xlm: { stroops: bigint; usd: Usd }, memo: string, opts?: { anonymous?: boolean }) => Async<Result<Reward>>;
   backQuest: (questId: string, amount: Usd) => Async<Result<Reward>>;
   joinBattle: (battleId: string, side: 0 | 1, amount: Usd, pointsMode: boolean) => Async<Result<Reward>>;
   voteJury: (caseId: string, vote: "yes" | "no") => Async<Result>;

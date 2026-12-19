@@ -1,7 +1,8 @@
 import { Address, nativeToScVal, xdr } from "@stellar/stellar-sdk";
 import { ROLES, type Role } from "../domain/roles";
 import type { Split } from "../domain/outcomes";
-import type { Contracts } from "./config";
+import { liveFlags, type Contracts } from "./config";
+import { FriendlyError } from "./errors";
 
 /**
  * One contract invocation. On Soroban an action is exactly one invocation: the contract pulls the
@@ -48,8 +49,11 @@ export function createCalls(c: Contracts, viewer: string) {
   const me = () => address(viewer);
 
   return {
-    /** Practice gold, once an hour per account: $100 from PracticeFaucet. */
-    faucet: () => call(c.practiceFaucet, "claim", me()),
+    /** Practice gold, once an hour per account: $100 from PracticeFaucet. Refused while no faucet is deployed. */
+    faucet: () => {
+      if (!liveFlags(c).faucetLive) throw new FriendlyError("Practice gold isn't switched on yet.");
+      return call(c.practiceFaucet, "claim", me());
+    },
 
     mintCharacter: (role: Role, name: string) => call(c.character, "mint", me(), u32(ROLES.indexOf(role)), text(name)),
 

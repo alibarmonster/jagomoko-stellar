@@ -18,6 +18,7 @@ import type { RelayContext } from "./relay-proxy";
 
 type Limiters = {
   data?: RateLimiter;
+  quotes?: RateLimiter;
   passkeyRegistrations?: RateLimiter;
   relayClient?: RateLimiter;
   relayAccount?: RateLimiter;
@@ -126,6 +127,13 @@ export function relayLimits(): RelayContext["limits"] {
   l.relayAccount ??= new RateLimiter(20, 60_000); // per smart account per minute
   l.relayDeploys ??= new RateLimiter(5, 60 * 60_000); // new passkey wallets per visitor per hour
   return { byClient: l.relayClient, byAccount: l.relayAccount, deploys: l.relayDeploys };
+}
+
+/** Per-visitor limiter for /api/tip-quote: each quote is one simulation on the public Soroban RPC. */
+export function quoteLimiter(): RateLimiter {
+  const l = limiters();
+  l.quotes ??= new RateLimiter(60, 60_000); // XLM tip quotes per visitor per minute (the panel waits for typing to pause)
+  return l.quotes;
 }
 
 /** Per-visitor limiter for the live-data routes. */
