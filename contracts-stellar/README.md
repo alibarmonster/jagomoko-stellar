@@ -17,12 +17,20 @@ Needs the Stellar CLI (30.x), `jq`, `curl`, and Rust with the `wasm32v1-none` ta
 ```sh
 scripts/deploy.sh testnet     # build, upload wasm, deploy 13 contracts, wire roles, assert, write deployments/testnet.json, extend TTL
 scripts/seed.sh testnet       # demo data (needs deployments/testnet.json)
-scripts/extend-ttl.sh testnet # re-extend every instance and wasm (run at least every ~170 days)
+scripts/extend-ttl.sh testnet # extend every instance, wasm and persistent storage entry to the max TTL (run at least every ~170 days)
 ```
 
 - `deploy.sh` mirrors `tests/integration/src/setup.rs` (`deploy_all` with `Config::demo()`, including the admin as `XP_GRANTER`). It creates the `jago-deployer` identity in the Stellar CLI keystore (outside the repo, friendbot funded) if it does not exist. Each run deploys a fresh set and overwrites `deployments/testnet.json`.
 - After wiring it asserts: mock yield vault, LST leg and faucet are mUSDC minters, `split_vault.strategy()` is the pool vault, and the jury has `CLIENT` for quest_escrow and prediction_battle.
 - Entry TTL is extended to 3_110_399 ledgers (the network max entry TTL is 3_110_400; `extend_to` must be below it), about 180 days.
+
+### Entry TTL
+
+- The contracts extend a persistent entry to 518_400 ledgers (about 30 days) whenever they read or write it, and their instance on every call. Data nobody touches, such as the seeded role grants (`XP_GRANTER`, `CLIENT`, `TSPEND`, `CSPEND`, mUSDC minters), creators and their handle/owner indexes, buckets, characters, jury pool slots and cases, and quests, would otherwise be archived about 30 days after its last use.
+- `scripts/extend-ttl.sh testnet` extends every contract instance, every uploaded wasm and every persistent storage entry of the deployment to 3_110_399 ledgers (about 180 days). It builds the keys from the storage key enums in `contracts/*/src` (numbered entities probed from id 1 until 50 in a row are missing, per-entity keys from their ids, per-address keys for the deployer, the contracts, the `seed-*` identities, every address in the indexer snapshot, `EXTRA_ADDRESSES` and every address found inside the entries), looks them up with `getLedgerEntries`, restores any that are already archived and extends the rest in batches.
+- It is idempotent and resumable: entries already within about a day of the maximum are skipped, so a re-run after a failure (or a second run) only sends what is left. `DRY_RUN=1` probes and reports without sending.
+- Last run: 2026-12-19 at ledger 6332160, 117 storage entries plus 13 instances and 13 wasm; every entry now lives until ledger 9428958 to 9442559 (around mid-June 2027). Run it again before then, and after any activity you want kept that nobody will touch for 30 days.
+- Entries created later by other users (their own characters, tips, backings) get the contracts' 30 days from each use. Pass their addresses in `EXTRA_ADDRESSES` (or re-export the indexer snapshot first) to extend them too.
 - `seed.sh` creates throwaway friendbot-funded identities (`seed-*`): creators `neonblade` and `pixelpriya`, four viewers (all four roles) who claim the faucet and tip (USDC, plus one XLM tip), an open quest with backers, an open battle with players, a clip bounty, 12 Judge characters at level 5 (admin-granted 1600 XP) enlisted in the jury, and one quest dispute against that pool.
 - **Seeding runs once per deployment.** Only identity creation, creator registration (an existing handle is skipped) and character minting (skipped if the account has one) are safe to repeat. Faucet claims (1 h cooldown), tips, quest/battle/bounty creation, judge enlisting and the dispute are not. If the script fails after those steps, run a fresh `scripts/deploy.sh testnet` and seed again. Quest and battle ids are read from the invoke results, not hardcoded.
 - Network: passphrase `Test SDF Network ; September 2015`, RPC `https://soroban-testnet.stellar.org`.
