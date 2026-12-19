@@ -1,8 +1,288 @@
 # jagomoko
 
-**A place where streamers get closer to their community.**
+**A place where streamers get closer to their community, now on Stellar.**
 
-Viewers back the streamer's challenges, call the outcome of matches and vote on how the community treasury is spent, while their character levels up with every stream. Every tip splits instantly between the creator and the community, live on stream and on Monad.
+Viewers back the streamer's challenges, call the outcome of matches and vote on how the community treasury is spent, while their character levels up with every stream. Every tip splits instantly between the creator and the community, live on stream.
+
+This branch (`stellar`) is the Stellar port of jagomoko, built for **Stellar Hacks: Full Orbit**. Everything that holds or moves money now runs as Soroban contracts on Stellar testnet. Viewers sign in with a **passkey** that controls a smart wallet, and the app pays every network fee for them through OpenZeppelin Channels. The original EVM (Monad) version is described at the end, under [Original EVM version (before Dec 14)](#original-evm-version-before-dec-14).
+
+| | |
+|---|---|
+| Network | Stellar testnet (`Test SDF Network ; September 2015`) |
+| Run it | `cp .env.example .env && docker compose up --build`, then open http://localhost:3000 |
+| Contracts | 13 Soroban contracts, see [Testnet contracts](#testnet-contracts) |
+| Work since Dec 14 | `git log --since=2026-12-14 --oneline stellar` |
+| License | [MIT](LICENSE) |
+
+---
+
+## Contents
+
+- [How to run](#how-to-run)
+- [What's new since Dec 14](#whats-new-since-dec-14)
+- [Architecture](#architecture)
+- [Testnet contracts](#testnet-contracts)
+- [Still mocked and known limitations](#still-mocked-and-known-limitations)
+- [Developer commands](#developer-commands)
+- [Repository layout](#repository-layout)
+- [Use of AI tools](#use-of-ai-tools)
+- [Third-party code and services (Stellar version)](#third-party-code-and-services-stellar-version)
+- [Original EVM version (before Dec 14)](#original-evm-version-before-dec-14)
+
+---
+
+## How to run
+
+You need Docker with Compose v2 and free ports 3000 and 8080 (you can change them in `.env`).
+
+```bash
+git clone https://github.com/alibarmonster/jagomoko
+cd jagomoko
+git switch stellar
+cp .env.example .env
+docker compose up --build
+```
+
+Open **http://localhost:3000**. The first build takes a few minutes. After that, the app shows the seeded testnet guilds (`neonblade` and `pixelpriya`) with their tips, quests, battles, jury case and members. Pages to try: `/realms`, `/c/neonblade`, `/tip/neonblade`, `/overlay/neonblade` (the OBS overlay), `/board` and `/jury`. The **Web2 / Web3** switch in the header shows the on-chain receipts (contract and account links to stellar.expert).
+
+The stack has four services:
+
+| Service | What it does |
+|---|---|
+| `postgres` | The indexer's database (`postgres:18.3`, internal only) |
+| `hasura` | GraphQL over that database (`hasura/graphql-engine:v2.43.0`) on http://localhost:8080 |
+| `indexer` | `indexer-stellar`: creates the tables, tracks them in Hasura, loads the committed snapshot into an empty database, then polls Stellar testnet RPC for new jagomoko events |
+| `web` | The Next.js app (production build) on http://localhost:3000. It reads the indexer through Hasura on the server; the browser never talks to Hasura |
+
+Check the indexer directly (the admin secret `testing` is for this local stack only):
+
+```bash
+curl -s localhost:8080/v1/graphql -H 'x-hasura-admin-secret: testing' -d '{"query":"{ Creator { handle } }"}'
+# {"data":{"Creator":[{"handle":"neonblade"}, {"handle":"pixelpriya"}]}}
+```
+
+Stop with `docker compose down`. Add `-v` to delete the indexer database too; the next start loads the snapshot again and catches up from its cursor.
+
+### Turn on transactions (optional)
+
+Without a key, everything loads and shows live data, and anything that needs a transaction stops with "We couldn't cover the network fee just now." That message comes from `/api/relay`, which answers 503 when no relay key is set. To send real testnet transactions:
+
+1. Get a free testnet API key at https://channels.openzeppelin.com/testnet/gen.
+2. Put it in your local `.env` as `CHANNELS_API_KEY=...` (never commit it). It is read only by the server at run time.
+3. Run `docker compose up -d` again (this recreates the `web` container with the key).
+
+Then, in a browser with passkey support (Chrome, Safari, Edge, Firefox; a phone or a password manager works too):
+
+1. Open http://localhost:3000/onboarding and choose **Create with passkey**. The app creates a smart wallet for your passkey on testnet, and the relay pays for it.
+2. Create your character, then use **Add practice gold** in the account menu ($100 of mock USDC from the practice faucet, once an hour).
+3. Open http://localhost:3000/tip/neonblade and send a $1 tip in USDC.
+4. Watch it arrive on http://localhost:3000/overlay/neonblade and in the guild's feed a few seconds later, once the indexer has picked up the event.
+
+Passkeys are bound to the site's hostname, so a passkey made on `localhost` works only on `localhost`.
+
+### Testnet XLM for a passkey wallet
+
+Practice gold is mock USDC. A new passkey wallet is a smart account (a `C…` contract address) and starts with 0 XLM, so an XLM tip from it fails with "You need more XLM for that." until you fund it:
+
+1. Turn on **Web3** in the header, open the account menu and choose **Copy address**.
+2. Fund it with Friendbot. Friendbot accepts contract addresses and sends 10,000 testnet XLM through the XLM Stellar Asset Contract (we checked this on 2026-12-19):
+
+   ```bash
+   curl "https://friendbot.stellar.org/?addr=<your C… address>"
+   ```
+
+   Or send XLM from any funded testnet account with the Stellar CLI (XLM has 7 decimals, so this is 100 XLM):
+
+   ```bash
+   stellar contract invoke --network testnet --source <your funded identity> \
+     --id CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC \
+     -- transfer --from <your funded G… address> --to <your C… address> --amount 1000000000
+   ```
+
+The tip panel then quotes the XLM amount in dollars from the Reflector oracle (tips must be worth $1 to $100).
+
+## What's new since Dec 14
+
+Everything on this branch since 2026-12-14 is the Stellar port. The full list of commits:
+
+```bash
+git log --since=2026-12-14 --oneline stellar
+```
+
+- **13 Soroban contracts** (`contracts-stellar/`, soroban-sdk 30.1.0), a port of every EVM contract: `creator_registry`, `character` (soulbound, XP and levels), `split_vault` (tip splits, creator balances, treasury and community fund), `jury`, `quest_escrow`, `prediction_battle`, `community_treasury`, `clip_board`, the Community Pool (`pool_vault`, `mock_yield_vault`, `mock_lst_leg`), `mock_usdc` and `practice_faucet`. They use explicit `Address` + `require_auth` instead of `msg.sender`, contract-to-contract transfers authorized with `authorize_as_current_contract` (no approvals), TTL extension on every persistent write, and events with the same names and fields as the Solidity events.
+- **XLM tips** next to USDC. `split_vault.tip_xlm` prices XLM with the real **Reflector** testnet oracle, rejects stale (over 900 s), missing or unreasonable prices with clear errors (`PriceStale`, `PriceUnavailable`, `BadPrice`), and keeps the $1 to $100 limits. Creators see and withdraw XLM balances in the studio.
+- **Deterministic jury selection** so a dispute simulates and executes against the same storage footprint. A PRNG start made disputes trap on testnet.
+- **Tests:** unit tests and proptest property tests for each contract, plus a cross-contract integration crate (`contracts-stellar/tests/integration`) with an end-to-end run and a full dispute.
+- **Testnet deployment scripts** (`contracts-stellar/scripts/`): deploy and wire all contracts with assertions, seed demo data, extend TTLs. The measured resource usage of a dispute is in [`contracts-stellar/README.md`](contracts-stellar/README.md#dispute-resource-usage).
+- **`indexer-stellar/`** replaces Envio HyperIndex. It polls Soroban RPC `getEvents`, decodes the XDR events into the old Envio parameter shapes, and runs the original Envio handlers on a small compatibility shim into Postgres + Hasura, so the web's GraphQL queries are unchanged. It also detects gaps when its cursor falls outside RPC retention, and ships a snapshot for data older than the RPC keeps.
+- **Passkey smart wallets** (`smart-account-kit` on OpenZeppelin's `stellar-accounts`) replace Privy email sign-in and ERC-4337. **OpenZeppelin Channels** pays every fee through `/api/relay`, which only relays calls to the jagomoko contracts with allow-listed methods, plus wallet deploys of the expected shape; everything else gets 403.
+- **Character names** are signed with the wallet's passkey and checked against its on-chain signer.
+- **Web app** (`web/`) on `@stellar/stellar-sdk`: contract calls, reads and simulations, error messages mapped from each contract's error codes, Stellar wording, stellar.expert links. The UI is otherwise the same.
+- **Cross-chain tips (LayerZero) removed.**
+- **One-command local run** with Docker Compose.
+
+## Architecture
+
+```mermaid
+flowchart LR
+  subgraph Browser
+    V["Viewer or streamer<br/>Next.js app"]
+    P["Passkey wallet<br/>(smart-account-kit)"]
+    O["OBS overlay"]
+  end
+
+  subgraph Server["Next.js server routes"]
+    R["/api/relay<br/>allow-list + rate limits"]
+    API["/api/realm, /api/tip-quote,<br/>/api/profile and more"]
+  end
+
+  CH["OpenZeppelin Channels<br/>(pays the fees)"]
+
+  subgraph Stellar["Stellar testnet"]
+    C["jagomoko Soroban contracts"]
+    RF["Reflector oracle"]
+  end
+
+  IDX["indexer-stellar<br/>(RPC getEvents poller)"]
+  DB[("Postgres")]
+  GQL["Hasura GraphQL"]
+
+  V --> P -- signed call --> R --> CH --> C
+  C -- price --> RF
+  C -- events --> IDX --> DB --> GQL
+  API -- reads --> GQL
+  API -- simulate / quote --> C
+  V --> API
+  O --> API
+```
+
+- **Writes.** A viewer's passkey controls a smart wallet (a Soroban account contract with a WebAuthn signer). The browser builds the contract call, simulates it, signs the authorization with the passkey and sends it to `/api/relay`. The relay checks it against the allow-list (only jagomoko contracts and methods, token `transfer` only inside them, kit-shaped wallet deploys), applies rate limits and hands it to OpenZeppelin Channels, which pays the fee and submits it.
+- **Reads.** The contracts emit events. `indexer-stellar` polls `getEvents` for the 8 indexed contracts, decodes them, and runs the Envio-style handlers into Postgres, which Hasura serves as GraphQL. The browser never talks to Hasura: Next.js server routes read it, cache and rate-limit the requests, and shape the data. Live values such as the Community Pool and XLM tip quotes are simulated straight against the contracts.
+- **Old data.** Soroban RPC keeps events for about 7 days. The committed snapshot (`indexer-stellar/snapshot/snapshot.sql.gz`) holds everything indexed since the deployment's start ledger; the worker loads it into an empty database and continues from its cursor. If the cursor is older than what the RPC still holds, the worker logs `INDEXER GAP: ledgers X..Y are outside RPC retention` and records the gap.
+- **Overlay.** The OBS browser source polls the guild's activity and turns new events into alerts, quest and battle panels, and the optional tip QR.
+
+## Testnet contracts
+
+From [`contracts-stellar/deployments/testnet.json`](contracts-stellar/deployments/testnet.json) (start ledger 6318512). Deploy and seed details are in [`contracts-stellar/README.md`](contracts-stellar/README.md).
+
+| Contract | ID |
+|---|---|
+| CreatorRegistry | [`CDKZKXAKHXCA76CEWQOGBAH2SG6I4YY2EWZUGJ4RSAR6P3R5VGF2WN5M`](https://stellar.expert/explorer/testnet/contract/CDKZKXAKHXCA76CEWQOGBAH2SG6I4YY2EWZUGJ4RSAR6P3R5VGF2WN5M) |
+| Character | [`CBIHIFQARCBT7ZFG5BEI4D2YR26TV3UKS7I5A4WFLQZDI3MXKNRKKG2C`](https://stellar.expert/explorer/testnet/contract/CBIHIFQARCBT7ZFG5BEI4D2YR26TV3UKS7I5A4WFLQZDI3MXKNRKKG2C) |
+| SplitVault | [`CDW5MWWFQCJ22QLCSHRYL4QDEAFEMOOKEPYO6BMYHS33BDIYIOJFBQ3Z`](https://stellar.expert/explorer/testnet/contract/CDW5MWWFQCJ22QLCSHRYL4QDEAFEMOOKEPYO6BMYHS33BDIYIOJFBQ3Z) |
+| Jury | [`CBE42BE2QD5QZN5H6DMCZJFYSDHIL3QKOK7GM7NL7TEHFPJ4T5UG5LCS`](https://stellar.expert/explorer/testnet/contract/CBE42BE2QD5QZN5H6DMCZJFYSDHIL3QKOK7GM7NL7TEHFPJ4T5UG5LCS) |
+| QuestEscrow | [`CCWVQRCXRZEAAM25RB3FWMC5LX5TCIZROLFDFIQRWNZHLJLNPTGV7GGL`](https://stellar.expert/explorer/testnet/contract/CCWVQRCXRZEAAM25RB3FWMC5LX5TCIZROLFDFIQRWNZHLJLNPTGV7GGL) |
+| PredictionBattle | [`CCA32NZII3YCNJDFUDHXNBTH572UYYWS65TEK6FBE6J7X2NRRTSRUZQV`](https://stellar.expert/explorer/testnet/contract/CCA32NZII3YCNJDFUDHXNBTH572UYYWS65TEK6FBE6J7X2NRRTSRUZQV) |
+| CommunityTreasury | [`CBTDACJJYR4VTSTIMQMJ7AVLVPDOZA2MMQLUIBYFXXKMZBU3LPZVDE3T`](https://stellar.expert/explorer/testnet/contract/CBTDACJJYR4VTSTIMQMJ7AVLVPDOZA2MMQLUIBYFXXKMZBU3LPZVDE3T) |
+| ClipBoard | [`CAHFUK6QUFTOGDIOEY7HIYNEFPWCZYTFEHRFWUCN4BIWPSIP4SL7TPZ6`](https://stellar.expert/explorer/testnet/contract/CAHFUK6QUFTOGDIOEY7HIYNEFPWCZYTFEHRFWUCN4BIWPSIP4SL7TPZ6) |
+| MockUSDC | [`CDIGIXHQJKGN6ZDLUIXOZ64S3AA4XDRRQF4VVYOLPSDXYYK4MXBX6HTT`](https://stellar.expert/explorer/testnet/contract/CDIGIXHQJKGN6ZDLUIXOZ64S3AA4XDRRQF4VVYOLPSDXYYK4MXBX6HTT) |
+| PracticeFaucet | [`CDLWD64OXVUEUCTCGMSPKHA4E4NAO4AMKZ7XGRCNCCLNBMWL76D3VTHJ`](https://stellar.expert/explorer/testnet/contract/CDLWD64OXVUEUCTCGMSPKHA4E4NAO4AMKZ7XGRCNCCLNBMWL76D3VTHJ) |
+| MockYieldVault | [`CBJU6UHUVJXN656RNUYEEG7WOYX7RVOTHHD473LSIF6QJLQXSMRH45OE`](https://stellar.expert/explorer/testnet/contract/CBJU6UHUVJXN656RNUYEEG7WOYX7RVOTHHD473LSIF6QJLQXSMRH45OE) |
+| MockLstLeg | [`CAD6UFWULP5JS5THYRJJFXYTAZX5CQIIBBHUOAG5YJRGHCZKJ43SECCY`](https://stellar.expert/explorer/testnet/contract/CAD6UFWULP5JS5THYRJJFXYTAZX5CQIIBBHUOAG5YJRGHCZKJ43SECCY) |
+| PoolVault | [`CDH5KETQJRYCP2NWYBSLFBLL4RYSGFUHUMU4COLSXMOUGG76BWRWJ4CZ`](https://stellar.expert/explorer/testnet/contract/CDH5KETQJRYCP2NWYBSLFBLL4RYSGFUHUMU4COLSXMOUGG76BWRWJ4CZ) |
+
+External contracts the deployment uses:
+
+| Contract | ID |
+|---|---|
+| XLM (native Stellar Asset Contract) | [`CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC`](https://stellar.expert/explorer/testnet/contract/CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC) |
+| Reflector price oracle (testnet, external CEX/DEX feed, 14 decimals) | [`CCYOZJCOPG34LLQQ7N24YXBM7LL62R7ONMZ3G6WZAAYPB5OYKOMJRN63`](https://stellar.expert/explorer/testnet/contract/CCYOZJCOPG34LLQQ7N24YXBM7LL62R7ONMZ3G6WZAAYPB5OYKOMJRN63) |
+| WebAuthn verifier used by passkey wallets (OpenZeppelin `stellar-accounts`) | [`CC7EKIHQP3TN4CARQDND6CEOY2UXLWWC2X5GHTD5NLAT7BG5GPZIOM3F`](https://stellar.expert/explorer/testnet/contract/CC7EKIHQP3TN4CARQDND6CEOY2UXLWWC2X5GHTD5NLAT7BG5GPZIOM3F) |
+
+## Still mocked and known limitations
+
+jagomoko runs on testnet only. Nothing here has monetary value, and there is no token sale.
+
+- **Mock USDC.** Practice gold is `mock_usdc` ("Mock USDC", mUSDC, 6 decimals), our own token handed out by `practice_faucet`. It is not Circle's USDC.
+- **Simulated yield.** The Community Pool's legs, `mock_yield_vault` (token staking) and `mock_lst_leg` (liquid staking), mint their yield in mock USDC at a simulated rate. There is no real staking or yield source behind them.
+- **Predictable jury selection.** `jury.open_case` starts its scan of the juror pool at `sha256(case_id ‖ market_id ‖ client)` modulo the pool size. That is deterministic, so simulation and execution agree, but anyone can predict (and try to game) who will be seated. Production needs a VRF or commit-reveal.
+- **Profile passkey trust.** Character names are signed with the account's passkey. The server files each account's passkey public key, but only accepts and trusts it while it is the wallet's on-chain signer (the browser files it before the wallet is deployed, and again afterwards), so nobody else can take over an account's name. One gap remains at wallet creation, inside `smart-account-kit`: the wallet address depends only on the passkey's credential id, so someone who sees that id while the deploy is in flight could deploy their own wallet at that address first. They gain nothing, but the victim's wallet creation fails and they need a new passkey.
+- **Rate limits are per server instance.** `/api/relay`, `/api/profile` and the data routes count requests in memory. Several instances (for example on Vercel) each count on their own; Channels' per-key fee budget is the backstop.
+- **XLM prices come from Reflector.** XLM tips use the real Reflector testnet oracle (updated about every 5 minutes) and refuse prices older than 900 seconds. A tip right at the $1 or $100 edge can fail if the price moves between the quote and the transaction.
+- **Event retention.** Soroban RPC keeps about 7 days of events. Data older than that comes from the committed indexer snapshot. If the snapshot's cursor is older than the RPC's oldest ledger, the indexer logs and records the gap instead of silently skipping it.
+- **Cross-chain tips removed.** The LayerZero tips from Sepolia in the EVM version are not part of the Stellar port.
+- **The live passkey and relay flow needs your own Channels key** ([Turn on transactions](#turn-on-transactions-optional)). Without it the app is read-only.
+- **Local stack secrets.** The Postgres password and Hasura admin secret `testing` in `docker-compose.yml` are for the local stack only.
+- **Names without Redis.** With no Upstash Redis configured (as in Docker), character names are kept in a file in the `webdata` volume and filed passkeys in memory. A passkey is filed again on the next sign-in.
+
+## Developer commands
+
+Prerequisites: Rust with the `wasm32v1-none` target and the [Stellar CLI](https://developers.stellar.org/docs/tools/cli) 30.x for the contracts; [Bun](https://bun.sh) 1.4 and Node.js 22.18 or newer for the indexer and the web app; Docker for the indexer's local Postgres and Hasura.
+
+### Contracts (`contracts-stellar/`)
+
+```bash
+cd contracts-stellar
+cargo test --workspace                                  # unit, property and integration tests
+cargo clippy --workspace --all-targets -- -D warnings
+stellar contract build                                  # wasm in target/wasm32v1-none/release
+scripts/deploy.sh testnet                               # fresh deployment -> deployments/testnet.json
+scripts/seed.sh testnet                                 # demo data, once per deployment
+```
+
+After a new deployment, run `bun run sync-deployment` in `indexer-stellar/` and `bun run sync:deployment` in `web/`.
+
+### Indexer (`indexer-stellar/`)
+
+```bash
+cd indexer-stellar
+bun install
+bun run test && bun run typecheck                       # tests use in-process Postgres (PGlite)
+docker compose -f docker-compose.dev.yml up -d          # Postgres on 5433, Hasura on 8080
+DATABASE_URL=postgres://postgres:testing@localhost:5433/indexer \
+  HASURA_URL=http://localhost:8080 HASURA_ADMIN_SECRET=testing bun run start
+DATABASE_URL=postgres://postgres:testing@localhost:5433/indexer bun run snapshot:export   # refresh the snapshot
+```
+
+### Web app (`web/`)
+
+```bash
+cd web
+bun install
+bun run test && bun run typecheck && bun run build
+cp .env.example .env     # sample data and no transactions by default: no keys needed
+bun run dev              # http://localhost:3000
+```
+
+For live data in `bun run dev`, set `NEXT_PUBLIC_SAMPLE_DATA=false`, `INDEXER_GRAPHQL_URL=http://localhost:8080/v1/graphql` and `INDEXER_GRAPHQL_SECRET=testing`. For transactions, set `NEXT_PUBLIC_CHAIN_MODE=true` and `CHANNELS_API_KEY`. Every variable is explained in [`web/.env.example`](web/.env.example).
+
+## Repository layout
+
+```
+contracts-stellar/  Soroban workspace: contracts/<crate>, tests/integration, scripts/ (deploy, seed, TTL), deployments/
+indexer-stellar/    RPC event poller, Envio-compatible handlers, Postgres store, Hasura tracking, snapshot/
+web/                Next.js app: src/app routes, src/components, src/lib (chain, wallet, data, server ...)
+docker-compose.yml  One-command local run (postgres, hasura, indexer, web)
+contracts/          Original EVM contracts (Foundry), unchanged since Dec 14
+indexer/            Original Envio HyperIndex indexer, unchanged since Dec 14
+```
+
+## Use of AI tools
+
+- **Claude Code (Anthropic)** was used as a coding assistant for the Stellar port: researching the Stellar tooling, writing and testing the Soroban contracts, the indexer, the web changes and the deploy scripts, and reviewing each step. Product decisions, reviews, deployments and the final call on every change were made by the team.
+- **Nano Banana Pro (Google Gemini)** generated the mascot, scene and logo artwork in `web/public` (from the original version).
+
+## Third-party code and services (Stellar version)
+
+| Library | Used for |
+|---|---|
+| [soroban-sdk](https://github.com/stellar/rs-soroban-sdk) | Soroban contracts and their tests |
+| [proptest](https://github.com/proptest-rs/proptest) | Property tests |
+| [@stellar/stellar-sdk](https://github.com/stellar/js-stellar-sdk) | RPC, XDR, transactions in the web app and the indexer |
+| [smart-account-kit](https://github.com/stellar/smart-account-kit) with OpenZeppelin [stellar-accounts](https://github.com/OpenZeppelin/stellar-contracts) | Passkey smart wallets |
+| [@openzeppelin/relayer-plugin-channels](https://github.com/OpenZeppelin/relayer-plugin-channels) | Fee relay client |
+| [@simplewebauthn/browser and server](https://simplewebauthn.dev) | Passkey signatures for character names |
+| [pg](https://node-postgres.com), [graphql](https://github.com/graphql/graphql-js), [PGlite](https://pglite.dev) | Indexer store, schema parsing, in-process Postgres for tests |
+| [Next.js](https://nextjs.org), [React](https://react.dev), Tailwind CSS, Radix UI, GSAP, zod, uqr | Web app (as in the original version) |
+| [Vitest](https://vitest.dev), [TypeScript](https://www.typescriptlang.org) | Tests and types |
+
+Services: Stellar testnet and its public Soroban RPC, [OpenZeppelin Channels](https://channels.openzeppelin.com) (fee relay), [Reflector](https://reflector.network) (price oracle), Friendbot (testnet XLM), the Mercury smart-account indexer used by `smart-account-kit`, [Hasura](https://hasura.io) and [PostgreSQL](https://www.postgresql.org).
+
+---
+
+## Original EVM version (before Dec 14)
+
+Everything below describes the original jagomoko on Monad testnet, built before Dec 14 for an earlier hackathon. It is kept for reference; the code is still in `contracts/` and `indexer/`, and on the `main` branch.
 
 | | |
 |---|---|
@@ -10,30 +290,9 @@ Viewers back the streamer's challenges, call the outcome of matches and vote on 
 | Ad video | [youtu.be/bMncCEOuzlg](https://youtu.be/bMncCEOuzlg) |
 | Live site | [jagomoko.alibar.xyz](https://jagomoko.alibar.xyz) |
 | Network | Monad testnet (chain id 10143), plus Ethereum Sepolia as a source chain for cross-chain tips |
-| License | [MIT](LICENSE) |
 
----
 
-## Contents
-
-- [What it does](#what-it-does)
-- [How it uses Monad](#how-it-uses-monad)
-- [Deployed contracts](#deployed-contracts)
-- [Architecture](#architecture)
-- [Technology stack](#technology-stack)
-- [Repository layout](#repository-layout)
-- [Setup](#setup)
-- [Deployment](#deployment)
-- [Tests](#tests)
-- [Testnet only: no real money, no token sale](#testnet-only-no-real-money-no-token-sale)
-- [Originality and build window](#originality-and-build-window)
-- [Use of AI tools](#use-of-ai-tools)
-- [Third-party code and services](#third-party-code-and-services)
-- [License](#license)
-
----
-
-## What it does
+### What it does
 
 Every streamer opens a **guild**. Every viewer who joins gets a soulbound **character** (Knight, Seer, Judge or Bard) that earns XP and levels up as they take part.
 
@@ -49,7 +308,7 @@ Every streamer opens a **guild**. Every viewer who joins gets a soulbound **char
 - **No crypto friction.** Viewers sign in with an email. Every action is a sponsored ERC-4337 user operation, so nobody needs a wallet or gas.
 - **Web2 and Web3 modes.** A switch in the header and on the "Me" page. Web2, the default, works like any app: a tip is just "sent", with no transaction links, account addresses, contracts or token names. Web3 shows the receipts: every action links to Monadscan, and the account, the contracts and the chain a tip came from are on screen. Everything runs on Monad in both modes; only what the screen shows changes. The stream overlay follows the studio's choice through its URL (`?mode=web3`).
 
-## How it uses Monad
+### How it uses Monad
 
 Everything that holds or moves money, and every vote, lives in contracts on Monad testnet. The web app reads the chain through the Envio Indexer (HyperIndex) and writes to it through sponsored smart-account transactions.
 
@@ -78,7 +337,7 @@ What each on-chain piece is for:
 | `MockUSD`, `MockYieldVault` | Testnet practice dollars and a simulated staking vault |
 | `PracticeFaucet` | Hands out $100 of practice dollars per claim, once an hour (a MockUSD minter) |
 
-## Deployed contracts
+### Deployed contracts
 
 Monad testnet (chain id 10143, start block 68089043). The same list is in [`contracts/deployments/10143.json`](contracts/deployments/10143.json).
 
@@ -109,7 +368,7 @@ Ethereum Sepolia (chain id 11155111), see [`contracts/deployments/11155111.json`
 
 LayerZero v2 endpoint ids: Monad testnet `40442`, Sepolia `40161`.
 
-## Architecture
+### Architecture
 
 ```mermaid
 flowchart LR
@@ -152,7 +411,7 @@ flowchart LR
 - **Cross-chain tips.** On Sepolia, `TipSender` prices the ETH with Chainlink, enforces the allowed assets and the $1 to $100 limits, and sends the tip (creator, donor, amount and message) over LayerZero v2. On Monad, `TipReceiver` mints the practice dollars and deposits them for the donor through `SplitVault.depositFor`. It never reverts, so a failed deposit sends the money back to the donor's own address instead of getting stuck.
 - **Community Pool.** The `CommunityPoolVault` is the SplitVault's ERC-4626 strategy. Guilds vote what share of their treasury goes in (at most 50%), and a curator sets how the pool is split between token staking and liquid staking (liquid staking at most 50%). A payout pulls the money back out automatically, idle money first, then token staking, then liquid staking through an instant exit.
 
-## Technology stack
+### Technology stack
 
 | Layer | Tools |
 |---|---|
@@ -163,7 +422,7 @@ flowchart LR
 | Testing | forge test (including fork tests and LayerZero's TestHelperOz5), Vitest |
 | Package manager | Bun |
 
-## Repository layout
+### Repository layout
 
 ```
 contracts/   Foundry project: src/ contracts, script/ deploy scripts, test/, deployments/ addresses
@@ -171,16 +430,16 @@ indexer/     Envio Indexer (HyperIndex): config.yaml, schema.graphql, src/handle
 web/         Next.js app: src/app routes, src/components, src/lib (chain, data, domain, server ...)
 ```
 
-## Setup
+### Setup
 
-### Prerequisites
+#### Prerequisites
 
 - [Bun](https://bun.sh) 1.2 or newer
 - [Foundry](https://book.getfoundry.sh) (forge, cast)
 - Node.js 20.9+ for the web app, Node.js 22+ for the indexer
 - For the indexer: Linux, macOS or WSL 2 on Windows, plus Docker
 
-### Quick start: the web app with sample data (no keys needed)
+#### Quick start: the web app with sample data (no keys needed)
 
 ```bash
 cd web
@@ -191,7 +450,7 @@ bun run dev             # http://localhost:3000
 
 Every screen renders clearly labelled sample data, so you can click through guilds, quests, battles, the treasury, the studio and the overlay (`/overlay/neonblade`).
 
-### Contracts
+#### Contracts
 
 ```bash
 cd contracts
@@ -201,7 +460,7 @@ forge build
 forge test
 ```
 
-### Indexer
+#### Indexer
 
 ```bash
 cd indexer
@@ -213,7 +472,7 @@ bun run dev                   # Linux/macOS; on Windows use: bun run dev:wsl
 
 GraphQL is served at `http://localhost:8080/v1/graphql` (local dev admin secret `testing`). After a schema change, start it with `-r` to re-index from scratch, for example `bun run dev:wsl -r`.
 
-### Web app with live data and real transactions
+#### Web app with live data and real transactions
 
 In `web/.env`:
 
@@ -229,7 +488,7 @@ bun run sync:deployment   # writes src/lib/chain/deployment.json from contracts/
 bun run dev
 ```
 
-## Deployment
+### Deployment
 
 Contracts are deployed with Foundry scripts. Each one is a dry run without `--broadcast`, and records the new addresses in `contracts/deployments/<chainId>.json` only when it broadcasts.
 
@@ -262,7 +521,7 @@ The live testnet deployment was built in stages, so it also has two upgrade scri
 
 Then run `bun run sync:deployment` in `web/` and in `indexer/`, and restart the indexer with `-r`. The web app is a standard Next.js app (`bun run build`, `bun run start`) and can be hosted on any Node.js host, such as Vercel.
 
-## Tests
+### Tests
 
 ```bash
 cd contracts && forge test                                                  # unit, fuzz and LayerZero tests
@@ -271,22 +530,22 @@ cd indexer && bun run test                                                  # ha
 cd web && bun run typecheck && bun run test
 ```
 
-## Testnet only: no real money, no token sale
+### Testnet only: no real money, no token sale
 
 jagomoko runs on testnets only. mUSD ("practice dollars"), mMON, stMON, the MokoSwap price and the pool's yield are all mock contracts with no monetary value, made to show how the product works. There is no token sale, no liquidity, and no trading. On mainnet, the mocks would be replaced by a real stablecoin, a real DEX and a real liquid staking protocol.
 
-## Originality and build window
+### Originality and build window
 
-All code in this repository was written during the hackathon. The first commit is from 2026-10-01, and the commit history covers the whole build window. No pre-existing jagomoko code or product was used as a foundation. The only code from outside the project is the open source libraries listed under [Third-party code and services](#third-party-code-and-services).
+The EVM version was written during that earlier hackathon. Its first commit is from 2026-10-01, and the commit history covers the whole build window. No pre-existing jagomoko code or product was used as a foundation. The only code from outside the project is the open source libraries listed under [Third-party code and services](#third-party-code-and-services).
 
-## Use of AI tools
+### Use of AI tools
 
 AI tools were used to build jagomoko, as the rules allow:
 
 - **Claude Code (Anthropic)** was used as a coding assistant throughout the project, to write and test much of the smart contracts, indexer, web app and deploy scripts, to check the deployed contracts, and to build the Figma designs. All product decisions, reviews, deployments and the final call on every change were made by the team.
 - **Nano Banana Pro (Google Gemini)** was used to generate the mascot, scene and logo artwork in `web/public`.
 
-## Third-party code and services
+### Third-party code and services
 
 Libraries (each under its own license, see the package or repository):
 
@@ -319,6 +578,6 @@ Services and on-chain infrastructure:
 - [Chainlink](https://chain.link) ETH/USD price feed on Sepolia
 - [Envio Indexer (HyperIndex)](https://envio.dev) and a QuickNode RPC for indexing
 
-## License
+### License
 
 [MIT](LICENSE)
