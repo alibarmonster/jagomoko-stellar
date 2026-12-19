@@ -3,7 +3,7 @@
 NETWORK="${1:-testnet}"
 if [ "$NETWORK" != "testnet" ]; then echo "only 'testnet' is supported" >&2; exit 1; fi
 
-STELLAR="${STELLAR:-$HOME/.local/bin/stellar}"
+STELLAR="${STELLAR:-$(command -v stellar || echo "$HOME/.local/bin/stellar")}"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 DEPLOY_FILE="$ROOT/deployments/testnet.json"
