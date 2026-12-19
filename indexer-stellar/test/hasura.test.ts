@@ -120,6 +120,18 @@ describe("trackAll", () => {
     t.expect(added.relationships).not.toContain("Creator.jago");
   });
 
+  it("tracks_extra_tables_like_chain_metadata", async (t) => {
+    const { calls, fetch } = fakeHasura(EMPTY);
+    const added = await trackAll(SDL, { ...opts(fetch), extraTables: ["chain_metadata"] });
+    const ops = calls[1]!.body.args as Op[];
+    t.expect(ops.filter((o) => o.type === "pg_track_table").map((o) => o.args.table.name)).toEqual([...model.entities.map((e) => e.name), "chain_metadata"]);
+    t.expect(added.tables).toContain("chain_metadata");
+
+    const again = fakeHasura({ version: 3, sources: [{ name: "default", kind: "postgres", tables: [{ table: { schema: "public", name: "chain_metadata" } }] }] });
+    const second = await trackAll(SDL, { ...opts(again.fetch), extraTables: ["chain_metadata"] });
+    t.expect(second.tables).not.toContain("chain_metadata");
+  });
+
   it("fails_loudly_on_a_metadata_error", async (t) => {
     const { fetch } = fakeHasura(EMPTY, { status: 401, text: `{"error":"invalid x-hasura-admin-secret"}` });
     await t.expect(trackAll(SDL, opts(fetch))).rejects.toThrow(/Hasura metadata export_metadata failed \(401\).*invalid x-hasura-admin-secret/);

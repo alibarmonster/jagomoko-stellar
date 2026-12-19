@@ -10,6 +10,8 @@ export type HasuraOptions = {
   readonly adminSecret: string;
   /** Hasura source holding the tables (default "default") */
   readonly source?: string;
+  /** plain tables to track as well, without relationships (e.g. the worker's chain_metadata) */
+  readonly extraTables?: readonly string[];
   readonly fetch?: typeof globalThis.fetch;
 };
 
@@ -45,6 +47,10 @@ export async function trackAll(sdl: string, opts: HasuraOptions): Promise<{ tabl
     for (const d of e.derived) {
       if (!has(e.name, "array", d.name)) relationships.push(relationship("array", e.name, d.name, d.entity, { id: `${d.field}_id` }));
     }
+  }
+
+  for (const name of opts.extraTables ?? []) {
+    if (!existing.has(name)) tracks.push({ type: "pg_track_table", args: { source, table: table(name) } });
   }
 
   const ops = [...tracks, ...relationships];
