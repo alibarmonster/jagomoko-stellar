@@ -13,6 +13,7 @@ import * as React from "react";
 import { isStellarAddress } from "@/lib/chain/address";
 import { createCalls, toId, type Call, type CallBuilders } from "@/lib/chain/calls";
 import { CLIPS_LIVE, CONTRACTS } from "@/lib/chain/config";
+import { friendlyError } from "@/lib/chain/errors";
 import { needMoney } from "@/components/session-core";
 import { waitForIndexer } from "@/lib/data/client";
 import { load, save } from "@/lib/utils/persist";
@@ -53,8 +54,9 @@ export default function ChainStudioProvider({ children }: { children: React.Reac
       let list: Call[];
       try {
         list = build(createCalls(CONTRACTS, me));
-      } catch {
-        return fail("Your account is still starting. Try again in a moment.");
+      } catch (error) {
+        // a bad address in the form, an id out of range: say what went wrong instead of guessing
+        return fail(friendlyError(error));
       }
       const sent = await latest.current.send(list);
       if (!sent.ok) return sent;

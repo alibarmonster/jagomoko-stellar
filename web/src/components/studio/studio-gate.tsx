@@ -58,7 +58,7 @@ export function StudioGate({ children }: { children: React.ReactNode }) {
         <div className="mt-3 rounded-lg border border-line bg-surface p-5 shadow-sm md:p-6">
           <SignInForm
             title="Start your guild"
-            subtitle="Sign in with your email to start your guild and your first quest. No app, no wallet. Just your email."
+            subtitle="Sign in with your passkey to start your guild and your first quest. No app, no wallet. Just a passkey."
           />
         </div>
         <p className="mt-4 text-xs text-muted">

@@ -8,7 +8,6 @@
 
 import * as React from "react";
 import { usd } from "@/lib/utils/money";
-import { parseEmail } from "@/lib/utils/email";
 import { cleanText, clipUrl, LIMITS } from "@/lib/utils/sanitize";
 import { checkName } from "@/lib/profile/name";
 import { load, save } from "@/lib/utils/persist";
@@ -60,23 +59,15 @@ export function SampleSessionProvider({ children }: { children: React.ReactNode 
       xp > 0n ? [{ at: Date.now(), label, xp }, ...s.xpLog].slice(0, 40) : s.xpLog;
 
     return {
-      requestCode(email) {
-        const parsed = parseEmail(email);
-        if (!parsed) return { ok: false, error: "Enter a valid email address." };
-        commit({ ...ref.current, pendingEmail: parsed });
+      // the sample world needs no passkey: either button signs in
+      createAccount() {
+        commit({ ...ref.current, status: "authenticated" });
         return OK;
       },
 
-      verifyCode(code) {
-        // Prototype: any 6 digits are accepted.
-        if (!/^\d{6}$/.test(code.trim())) return { ok: false, error: "Enter the 6-digit code." };
-        const s = ref.current;
-        commit({ ...s, status: "authenticated", email: s.pendingEmail, pendingEmail: null });
+      signIn() {
+        commit({ ...ref.current, status: "authenticated" });
         return OK;
-      },
-
-      clearPendingEmail() {
-        commit({ ...ref.current, pendingEmail: null });
       },
 
       openRealm() {

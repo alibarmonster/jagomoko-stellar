@@ -1,17 +1,16 @@
 import { describe, expect, it } from "vitest";
 import { authStep } from "./auth-step";
 
-const base = { ready: true, signedIn: false, pendingEmail: null, hasCharacter: false, hasGold: false };
+const base = { ready: true, signedIn: false, hasCharacter: false, hasGold: false };
 
 describe("authStep", () => {
-  it("asks for the email, then the code once one was sent", () => {
-    expect(authStep(base)).toBe("email");
-    expect(authStep({ ...base, pendingEmail: "a@b.co" })).toBe("code");
+  it("asks for a passkey first", () => {
+    expect(authStep(base)).toBe("passkey");
     // before the session is restored the form still shows (its button waits)
-    expect(authStep({ ...base, ready: false })).toBe("email");
+    expect(authStep({ ...base, ready: false })).toBe("passkey");
   });
 
-  it("waits on the account after a right code instead of flashing back to the email step", () => {
+  it("waits on the account after the passkey instead of flashing back to the passkey step", () => {
     expect(authStep({ ...base, signedIn: true, ready: false })).toBe("loading");
   });
 

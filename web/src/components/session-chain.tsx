@@ -3,9 +3,8 @@
 /**
  * Chain session: real transactions on Stellar testnet.
  *
- * - Sign-in is being moved to passkeys: the wallet (lib/wallet) is a passkey smart account whose fees a
- *   relayer pays. Until it lands the wallet is always off, so the sign-in form says so and every action
- *   asks the viewer to sign in.
+ * - Sign-in is a passkey: the wallet (lib/wallet) is a passkey smart account, and /api/relay has
+ *   OpenZeppelin Channels pay its fees. A reload reconnects the stored session without a prompt.
  * - Balance, character, XP, jury status and the guild you own are READ from the chain, so they are always true.
  *   The character's name is the exception: it is kept off chain (lib/profile/name.ts), so the chain
  *   only holds a stand-in like "Knight-b4z3" and the real name comes from /api/profile.
@@ -20,7 +19,6 @@ import { SAMPLE_DATA } from "@/lib/config";
 import { fetchMineClient, waitForIndexer } from "@/lib/data/client";
 import type { Mine } from "@/lib/data/mine";
 import { cleanText, clipUrl, LIMITS } from "@/lib/utils/sanitize";
-import { parseEmail } from "@/lib/utils/email";
 import { checkName, profileMessage, standIn } from "@/lib/profile/name";
 import { fetchMyName, saveMyName } from "@/lib/profile/client";
 import { validateHandle } from "@/lib/domain/handle";
@@ -48,12 +46,6 @@ import {
   type SessionCharacter,
   type State,
 } from "./session-core";
-
-/** What the sign-in form says until the passkey wallet lands. */
-const SIGN_IN_OFF = "Sign-in is being switched to passkeys. Try again soon.";
-
-/** The sign-in session's token for /api/profile. Sign-in is off until the passkey wallet lands, so there is none. */
-const accessToken = async (): Promise<string | null> => null;
 
 const OK = { ok: true, value: undefined } as const;
 const fail = (error: string): { ok: false; error: string } => ({ ok: false, error });
@@ -170,8 +162,7 @@ function ChainSessionInner({ children }: { children: React.ReactNode }) {
       return;
     }
     let cancelled = false;
-    void accessToken().then(async (token) => {
-      const saved = token ? await fetchMyName(token) : null;
+    void fetchMyName(address).then((saved) => {
       if (!cancelled && saved && saved.address === address) setProfileName(saved.name);
     });
     return () => {
@@ -185,7 +176,7 @@ function ChainSessionInner({ children }: { children: React.ReactNode }) {
   }, [chain.data?.character, mirror.since, commitMirror]);
 
   // ---- actions ------------------------------------------------------------------------------------
-  const whenReady = account.whenReady;
+  const { whenReady, create: createAccount, connect, disconnect } = account;
 
   /** Sends one invocation, fees paid by the relayer. Never throws: a problem becomes a plain sentence. */
   const send = React.useCallback(
@@ -205,16 +196,14 @@ function ChainSessionInner({ children }: { children: React.ReactNode }) {
   const sendAs = React.useCallback(
     async (build: (calls: CallBuilders) => Call[]): Promise<Result<SentTx>> => {
       if (!DEPLOYED) return fail("This isn't switched on yet.");
-      let list: Call[];
       try {
         const viewer = await whenReady();
-        list = build(createCalls(CONTRACTS, viewer.address));
+        return { ok: true, value: await viewer.send(build(createCalls(CONTRACTS, viewer.address))) };
       } catch (error) {
         return fail(friendlyError(error));
       }
-      return send(list);
     },
-    [whenReady, send],
+    [whenReady],
   );
 
   const actions = React.useMemo<SessionActions>(() => {
@@ -266,10 +255,9 @@ function ChainSessionInner({ children }: { children: React.ReactNode }) {
       try {
         const viewer = await whenReady();
         const issuedAt = Date.now();
+        // the account is the identity, so it signs as itself
         const signature = await viewer.signMessage(profileMessage({ address: viewer.address, name: checked.name, userId, network: NETWORK_PASSPHRASE, issuedAt }));
-        const token = await accessToken();
-        if (!token) return fail("Sign in again.");
-        const saved = await saveMyName(token, { address: viewer.address, name: checked.name, issuedAt, signature });
+        const saved = await saveMyName({ address: viewer.address, name: checked.name, issuedAt, signature });
         if (!saved.ok) return saved;
         setProfileName(saved.value.name);
         return { ok: true, value: saved.value.name };
@@ -279,17 +267,15 @@ function ChainSessionInner({ children }: { children: React.ReactNode }) {
     }
 
     return {
-      // email sign-in is gone; the passkey wallet replaces it
-      async requestCode(rawEmail) {
-        if (!parseEmail(rawEmail)) return fail("Enter a valid email address.");
-        return fail(SIGN_IN_OFF);
+      async createAccount() {
+        const r = await createAccount();
+        return r.ok ? OK : fail(r.error);
       },
 
-      async verifyCode() {
-        return fail(SIGN_IN_OFF);
+      async signIn() {
+        const r = await connect();
+        return r.ok ? OK : fail(r.error);
       },
-
-      clearPendingEmail() {},
 
       async openRealm(rawHandle, split) {
         const checked = validateHandle(rawHandle);
@@ -548,12 +534,13 @@ function ChainSessionInner({ children }: { children: React.ReactNode }) {
       },
 
       async signOut() {
+        await disconnect();
         setChain({ loaded: false, data: null });
         setMirror(EMPTY_MIRROR);
         setProfileName(null);
       },
     };
-  }, [sendAs, refresh, commitMirror, whenReady]);
+  }, [sendAs, refresh, commitMirror, whenReady, createAccount, connect, disconnect]);
 
   // ---- the value screens read -----------------------------------------------------------------------
   const state = React.useMemo<State>(

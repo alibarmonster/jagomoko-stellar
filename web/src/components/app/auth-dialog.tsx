@@ -23,7 +23,7 @@ const switchLink = "rounded-xs font-medium text-ink underline decoration-line-st
  * swaps its buttons the moment you are signed in, and the tip panel the moment your character exists.
  * Two front doors that can switch between each other:
  *  - "create": Create your character, a wide split popup with the steps on the left and art on the right;
- *  - "signin": Sign in, a small card (email and code, no steps) that takes you to the creator studio.
+ *  - "signin": Sign in, a small card (a passkey, no steps) that takes you to the creator studio.
  * A sheet on phones, a dialog from md up.
  */
 export function AuthDialogHost({ children }: { children: React.ReactNode }) {
@@ -48,7 +48,7 @@ export function AuthDialogHost({ children }: { children: React.ReactNode }) {
         {view === "signin" ? (
           <DialogContent width="sm">
             <DialogTitle className="sr-only">Sign in</DialogTitle>
-            <DialogDescription className="sr-only">Sign in with your email and a 6-digit code.</DialogDescription>
+            <DialogDescription className="sr-only">Sign in with your passkey.</DialogDescription>
             <SignInForm
               onSignedIn={() => {
                 setOpen(false);
@@ -69,7 +69,7 @@ export function AuthDialogHost({ children }: { children: React.ReactNode }) {
             closeClassName="md:right-5 md:top-5 md:bg-ink/55 md:text-on-inverse md:backdrop-blur-sm md:hover:bg-ink/75 md:hover:text-on-inverse"
           >
             <DialogTitle className="sr-only">Create your character</DialogTitle>
-            <DialogDescription className="sr-only">Sign in with your email, choose a role and add practice gold.</DialogDescription>
+            <DialogDescription className="sr-only">Create a passkey, choose a role and add practice gold.</DialogDescription>
             <div className="grid md:min-h-[600px] md:grid-cols-2">
               <div className="flex flex-col p-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] md:px-8 md:py-6">
                 <Wordmark className="hidden md:inline-flex" />

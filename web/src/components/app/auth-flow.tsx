@@ -16,13 +16,13 @@ import { PRACTICE_GOLD, useSession } from "@/components/session";
 import { useWeb3 } from "@/components/experience";
 import { usePending } from "@/hooks/use-pending";
 import { AUTH_STEP_NUMBER, authStep } from "@/lib/utils/auth-step";
-import { CodeForm, EmailForm } from "./auth-forms";
+import { PasskeyForm } from "./auth-forms";
 
 /**
- * Create your character: email -> code -> pick a role and name -> practice gold, in one resumable
+ * Create your character: passkey -> pick a role and name -> practice gold, in one resumable
  * component. The step comes from the session (lib/utils/auth-step.ts), so closing and reopening a
  * popup resumes where the viewer left off. No crypto vocabulary: "account", "practice gold", never
- * "wallet". The email and code forms are shared with the Sign in popup (auth-forms.tsx).
+ * "wallet". The passkey form is shared with the Sign in popup (auth-forms.tsx).
  */
 export function AuthFlow({
   onDone,
@@ -40,8 +40,7 @@ export function AuthFlow({
 }) {
   const { state, ready, signedIn, hasCharacter } = useSession();
   const [goldClaimed, setGoldClaimed] = React.useState(false);
-  const [email, setEmail] = React.useState("");
-  const [emailError, setEmailError] = React.useState<string | null>(null);
+  const [passkeyError, setPasskeyError] = React.useState<string | null>(null);
   const [ownRole, setOwnRole] = React.useState<Role>("Knight");
   const role = roleProp ?? ownRole;
   const setRole = (r: Role) => {
@@ -49,7 +48,7 @@ export function AuthFlow({
     onRoleChange?.(r);
   };
 
-  const step = authStep({ ready, signedIn, pendingEmail: state.pendingEmail, hasCharacter, hasGold: goldClaimed || state.balance > 0n });
+  const step = authStep({ ready, signedIn, hasCharacter, hasGold: goldClaimed || state.balance > 0n });
   const index = AUTH_STEP_NUMBER[step];
 
   return (
@@ -63,22 +62,14 @@ export function AuthFlow({
         </span>
       </div>
 
-      {step === "email" ? (
+      {step === "passkey" ? (
         <div>
           <h2 className="text-xl text-ink">Create your character</h2>
-          <p className="mt-1.5 text-sm text-muted">No app, no wallet. Just your email.</p>
+          <p className="mt-1.5 text-sm text-muted">No app, no wallet. Just a passkey.</p>
           <div className="mt-5">
-            <EmailForm email={email} onEmailChange={setEmail} error={emailError} onError={setEmailError} submitLabel="Send code" />
+            <PasskeyForm primary="create" error={passkeyError} onError={setPasskeyError} />
           </div>
         </div>
-      ) : null}
-      {step === "code" ? (
-        <CodeForm
-          title="Check your email"
-          subtitle="Type the code we sent you. It signs you in, and your character comes next."
-          onError={setEmailError}
-          submitLabel="Verify"
-        />
       ) : null}
       {step === "loading" ? <SettingUp /> : null}
       {step === "role" ? <RoleStep role={role} onRoleChange={setRole} /> : null}
@@ -101,7 +92,7 @@ export function AuthFlow({
   );
 }
 
-/** Right after a correct code: the account starts in the background for a moment. */
+/** Right after the passkey: the account starts in the background for a moment. */
 export function SettingUp() {
   return (
     <div className="flex items-center gap-3 py-6" role="status">

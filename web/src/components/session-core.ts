@@ -42,7 +42,6 @@ export type Async<T> = T | Promise<T>;
 export interface State {
   status: "anonymous" | "authenticated";
   email: string | null;
-  pendingEmail: string | null;
   character: SessionCharacter | null;
   balance: Usd;
   backed: Record<string, Usd>;
@@ -70,7 +69,6 @@ export interface State {
 export const INITIAL: State = {
   status: "anonymous",
   email: null,
-  pendingEmail: null,
   character: null,
   balance: 0n,
   backed: {},
@@ -107,13 +105,12 @@ export interface SentTx {
 
 export interface SessionActions {
   /**
-   * Sends a 6-digit code to this email. `state.pendingEmail` is set right away, so the code step
-   * shows while the email is still on its way.
+   * "Create with passkey": a new passkey and the account it controls. The session counts as signed in
+   * while the account starts, so the flow moves on; a cancel or failure brings it back, with the reason.
    */
-  requestCode: (email: string) => Async<Result>;
-  verifyCode: (code: string) => Async<Result>;
-  /** Back to the email step (a typo in the address). */
-  clearPendingEmail: () => void;
+  createAccount: () => Async<Result>;
+  /** "Sign in with passkey": the account of a passkey made before (on this device or synced to it). */
+  signIn: () => Async<Result>;
   /** The name is kept off chain (lib/profile/name.ts); only a stand-in like "Knight-b4z3" is minted. */
   createCharacter: (role: Role, name: string) => Async<Result>;
   /** Changes the character's name. Names are kept off chain, so this costs no transaction. */

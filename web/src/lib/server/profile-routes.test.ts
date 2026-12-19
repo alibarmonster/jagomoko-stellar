@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { EMPTY_NAME_BOOK, profileMessage } from "../profile/name";
-import { handleProfileGet, handleProfilePost, type ProfileDeps } from "./profile-routes";
+import { deriveWalletAddress, toBase64Url } from "../wallet/kit-config";
+import { MemoryPasskeyStore } from "./passkeys";
+import { handlePasskeyPost, handleProfileGet, handleProfilePost, type ProfileDeps } from "./profile-routes";
 import type { ClaimResult, Profile, ProfileStore } from "./profiles";
 import { RateLimiter } from "./ratelimit";
 
@@ -23,19 +25,20 @@ class MemoryStore implements ProfileStore {
   }
 }
 
-/** Tokens are "token-<user>"; a signature is valid when it is "0x" + hex of the exact message it signs. */
+/**
+ * A signature is valid when it is "0x" + hex of the exact message it signs (the real check, a WebAuthn
+ * assertion by the account's passkey, is covered in passkeys.test.ts).
+ */
 function setup(over: Partial<ProfileDeps> = {}) {
   const store = new MemoryStore();
   const deps: ProfileDeps = {
-    verifyToken: async (token) => {
-      if (!token.startsWith("token-")) throw new Error("bad token");
-      return { userId: token.slice(6) };
-    },
     verifySignature: async (_address, message, signature) => signature === toHex(message),
     isGuildHandle: async (key) => key === "neon",
     store,
     writes: new RateLimiter(10, 60_000, () => NOW),
     reads: new RateLimiter(10, 60_000, () => NOW),
+    passkeys: new MemoryPasskeyStore(),
+    registrations: new RateLimiter(10, 60_000, () => NOW),
     network: NETWORK,
     now: () => NOW,
     ...over,
@@ -45,46 +48,46 @@ function setup(over: Partial<ProfileDeps> = {}) {
 
 const toHex = (text: string) => `0x${Buffer.from(text, "utf8").toString("hex")}`;
 
-function post(body: unknown, token: string | null = "token-u1") {
-  return new Request("http://localhost/api/profile", {
+function post(body: unknown, path = "/api/profile") {
+  return new Request(`http://localhost${path}`, {
     method: "POST",
-    headers: { "content-type": "application/json", ...(token ? { authorization: `Bearer ${token}` } : {}) },
+    headers: { "content-type": "application/json" },
     body: typeof body === "string" ? body : JSON.stringify(body),
   });
 }
 
-/** A request alice really signed. */
+/** A request alice really signed. The account is the identity: it signs as itself. */
 function signed(name: string, opts: { userId?: string; issuedAt?: number; address?: string } = {}) {
   const issuedAt = opts.issuedAt ?? NOW - 1_000;
   const address = opts.address ?? ALICE;
-  const message = profileMessage({ address, name, userId: opts.userId ?? "u1", network: NETWORK, issuedAt });
+  const message = profileMessage({ address, name, userId: opts.userId ?? address, network: NETWORK, issuedAt });
   return { address, name, issuedAt, signature: toHex(message) };
 }
 
-const get = (token: string | null = "token-u1") =>
-  new Request("http://localhost/api/profile", { headers: token ? { authorization: `Bearer ${token}` } : {} });
+const get = (address: string | null = ALICE) => new Request(`http://localhost/api/profile${address === null ? "" : `?address=${address}`}`);
 
 describe("POST /api/profile", () => {
-  it("saves a name signed by the account, and GET gives it back to its owner only", async () => {
+  it("saves a name signed by the account, and GET reads it back by account", async () => {
     const { deps } = setup();
     const res = await handleProfilePost(post(signed("Ada")), deps);
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual({ address: ALICE, name: "Ada" });
 
     expect(await (await handleProfileGet(get(), deps)).json()).toEqual({ address: ALICE, name: "Ada" });
-    expect((await handleProfileGet(get("token-u2"), deps)).status).toBe(404);
-    expect((await handleProfileGet(get(null), deps)).status).toBe(401);
+    expect(await (await handleProfileGet(get(ALICE.toLowerCase()), deps)).json()).toEqual({ address: ALICE, name: "Ada" });
+    expect((await handleProfileGet(get("CBIHIFQARCBT7ZFG5BEI4D2YR26TV3UKS7I5A4WFLQZDI3MXKNRKKG2C"), deps)).status).toBe(404);
+    expect((await handleProfileGet(get(null), deps)).status).toBe(400);
+    expect((await handleProfileGet(get("0x12"), deps)).status).toBe(400);
   });
 
-  it("needs a valid sign-in", async () => {
+  it("needs the account's own signature", async () => {
     const { deps } = setup();
-    expect((await handleProfilePost(post(signed("Ada"), null), deps)).status).toBe(401);
-    expect((await handleProfilePost(post(signed("Ada"), "forged"), deps)).status).toBe(401);
+    expect((await handleProfilePost(post({ ...signed("Ada"), signature: "0xdead" }), deps)).status).toBe(401);
   });
 
   it("refuses a signature made for another name, user or account", async () => {
     const { deps } = setup();
-    const forOther = signed("Ada", { userId: "u2" }); // someone else's signed request, replayed by u1
+    const forOther = signed("Ada", { userId: "CBIHIFQARCBT7ZFG5BEI4D2YR26TV3UKS7I5A4WFLQZDI3MXKNRKKG2C" }); // signed as someone else
     expect((await handleProfilePost(post(forOther), deps)).status).toBe(401);
     const swapped = { ...signed("Ada"), name: "Grace" };
     expect((await handleProfilePost(post(swapped), deps)).status).toBe(401);
@@ -121,9 +124,37 @@ describe("POST /api/profile", () => {
     expect((await handleProfilePost(post(signed("Ada")), deps)).status).toBe(503);
   });
 
-  it("limits name changes per user", async () => {
+  it("limits name changes per account", async () => {
     const { deps } = setup({ writes: new RateLimiter(1, 60_000, () => NOW) });
     expect((await handleProfilePost(post(signed("Ada")), deps)).status).toBe(200);
     expect((await handleProfilePost(post(signed("Grace")), deps)).status).toBe(429);
+  });
+});
+
+describe("POST /api/profile/passkey", () => {
+  const credential = new TextEncoder().encode("profile-routes-credential");
+  const address = deriveWalletAddress(credential);
+  const publicKey = toBase64Url(new Uint8Array([4, ...new Uint8Array(64).fill(7)]));
+  const body = { address, credentialId: toBase64Url(credential), publicKey };
+
+  it("files the account's passkey once (trust on first use)", async () => {
+    const { deps } = setup();
+    expect((await handlePasskeyPost(post(body, "/api/profile/passkey"), deps)).status).toBe(201);
+    expect((await handlePasskeyPost(post(body, "/api/profile/passkey"), deps)).status).toBe(200);
+    const other = { ...body, publicKey: toBase64Url(new Uint8Array([4, ...new Uint8Array(64).fill(8)])) };
+    expect((await handlePasskeyPost(post(other, "/api/profile/passkey"), deps)).status).toBe(409);
+    expect(await deps.passkeys.get(address)).toEqual({ credentialId: body.credentialId, publicKey });
+  });
+
+  it("refuses a key for a wallet its credential would not deploy, and junk", async () => {
+    const { deps } = setup();
+    expect((await handlePasskeyPost(post({ ...body, address: ALICE }, "/api/profile/passkey"), deps)).status).toBe(400);
+    expect((await handlePasskeyPost(post("{oops", "/api/profile/passkey"), deps)).status).toBe(400);
+  });
+
+  it("limits registrations per client", async () => {
+    const { deps } = setup({ registrations: new RateLimiter(1, 60_000, () => NOW) });
+    expect((await handlePasskeyPost(post(body, "/api/profile/passkey"), deps)).status).toBe(201);
+    expect((await handlePasskeyPost(post(body, "/api/profile/passkey"), deps)).status).toBe(429);
   });
 });

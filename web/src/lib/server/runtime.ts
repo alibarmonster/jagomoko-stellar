@@ -4,6 +4,7 @@ import { NETWORK_PASSPHRASE, RPC_URL } from "../chain/config";
 import { handleTaken, indexerConfigured } from "../data/indexer";
 import type { OverlayDeps } from "./overlay-routes";
 import type { ProfileDeps } from "./profile-routes";
+import { passkeyStore, verifyProfileSignature } from "./passkeys";
 import { profileStore } from "./profiles";
 import { OverlayTestQueue, RedisTestQueue } from "./overlay-tests";
 import { kvConfigured } from "./kv";
@@ -17,6 +18,7 @@ import type { RelayContext } from "./relay-proxy";
 
 type Limiters = {
   data?: RateLimiter;
+  passkeyRegistrations?: RateLimiter;
   relayClient?: RateLimiter;
   relayAccount?: RateLimiter;
   relayDeploys?: RateLimiter;
@@ -81,21 +83,36 @@ export function overlayDeps(): OverlayDeps {
   return o;
 }
 
+/** The origins a passkey may have signed on: the one this request came to, and the public site address. */
+function siteOrigins(request: Request): string[] {
+  const origins = new Set([new URL(request.url).origin]);
+  try {
+    if (process.env.NEXT_PUBLIC_SITE_URL) origins.add(new URL(process.env.NEXT_PUBLIC_SITE_URL).origin);
+  } catch {
+    // not a URL: ignore it
+  }
+  return [...origins];
+}
+
 /**
- * Dependencies for /api/profile (character names, kept off chain). Sign-in is off until the passkey
- * wallet lands, so no session token or account signature can be checked yet: every write is refused.
+ * Dependencies for /api/profile (character names, kept off chain). A name change is signed by the
+ * account's passkey and checked against the key filed for that account (lib/server/passkeys.ts).
  */
-export function profileDeps(): ProfileDeps {
+export function profileDeps(request: Request): ProfileDeps {
   const l = limiters();
-  l.profileWrites ??= new RateLimiter(10, 60 * 60_000); // name changes, per user per hour
-  l.profileReads ??= new RateLimiter(120, 60_000); // reading your own name, per user per minute
+  l.profileWrites ??= new RateLimiter(10, 60 * 60_000); // name changes, per account per hour
+  l.profileReads ??= new RateLimiter(120, 60_000); // name reads, per visitor per minute
+  l.passkeyRegistrations ??= new RateLimiter(20, 60 * 60_000); // passkeys filed, per visitor per hour
+  const passkeys = passkeyStore();
+  const origins = siteOrigins(request);
   return {
-    verifyToken: async () => Promise.reject(new Error("sign-in is not set up")),
-    verifySignature: async () => Promise.reject(new Error("account signatures are not set up")),
+    verifySignature: (address, message, signature) => verifyProfileSignature(address, message, signature, { store: passkeys, origins }),
     isGuildHandle: (key) => (indexerConfigured() ? handleTaken(key) : Promise.resolve(false)),
     store: profileStore(),
     writes: l.profileWrites,
     reads: l.profileReads,
+    passkeys,
+    registrations: l.passkeyRegistrations,
     network: NETWORK_PASSPHRASE,
   };
 }

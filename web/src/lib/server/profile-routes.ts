@@ -1,28 +1,32 @@
 import { isStellarAddress } from "../chain/address";
 import { checkName, nameKey, PROFILE_MESSAGE_TTL_MS, profileMessage } from "../profile/name";
-import { bearerToken, readBody } from "./jsonrpc";
+import { clientKey, readBody } from "./jsonrpc";
+import { registerPasskey, type PasskeyStore } from "./passkeys";
 import type { ProfileStore } from "./profiles";
 import type { RateLimiter } from "./ratelimit";
 
 /**
- * /api/profile: a signed-in viewer reads or sets their character's name, which is kept off chain
- * (see lib/profile/name.ts). Setting it takes both a signed-in session and a signature from the smart
- * account, so only the account itself can name itself. There is deliberately no lookup by address:
- * nobody can paste an account from the explorer and get its name back from here.
+ * /api/profile: a viewer reads or sets their character's name, which is kept off chain (see
+ * lib/profile/name.ts). The smart account is the identity: setting a name takes a signature by the
+ * account's passkey (a WebAuthn assertion, checked against the key registered at
+ * /api/profile/passkey, see lib/server/passkeys.ts), so only the account itself can name itself.
+ * Reading is by account: names are public anyway, shown next to every character in the game.
  */
 
 export interface ProfileDeps {
-  /** Verifies a session token and returns who it belongs to. Throws if the token is not valid. */
-  verifyToken(token: string): Promise<{ userId: string }>;
-  /** True if `signature` is `address`'s signature of `message`. */
+  /** True if `signature` is `address`'s signature of `message` (verifyProfileSignature in production). */
   verifySignature(address: string, message: string, signature: string): Promise<boolean>;
   /** True if a guild already goes by this handle key; false when that cannot be checked. */
   isGuildHandle(key: string): Promise<boolean>;
   store: ProfileStore;
-  /** name changes, per user */
+  /** name changes, per account */
   writes: RateLimiter;
-  /** reads, per user */
+  /** reads, per client */
   reads: RateLimiter;
+  /** which passkey signs for which account */
+  passkeys: PasskeyStore;
+  /** passkey registrations, per client */
+  registrations: RateLimiter;
   /** the network passphrase, part of the signed message */
   network: string;
   now?: () => number;
@@ -37,24 +41,14 @@ function limited(limiter: RateLimiter, key: string): Response | null {
   return hit.ok ? null : problem(429, "Slow down a little.", { "retry-after": String(hit.retryAfterSeconds) });
 }
 
-async function signedIn(request: Request, deps: ProfileDeps): Promise<{ userId: string } | Response> {
-  const token = bearerToken(request);
-  if (!token) return problem(401, "Sign in first.");
-  try {
-    return await deps.verifyToken(token);
-  } catch {
-    return problem(401, "Sign in again.");
-  }
-}
-
-/** GET /api/profile : your own name, if you set one. */
+/** GET /api/profile?address=C… : the name this account set, if any. */
 export async function handleProfileGet(request: Request, deps: ProfileDeps): Promise<Response> {
-  const who = await signedIn(request, deps);
-  if (who instanceof Response) return who;
-  const slow = limited(deps.reads, who.userId);
+  const slow = limited(deps.reads, clientKey(request));
   if (slow) return slow;
+  const address = new URL(request.url).searchParams.get("address")?.toUpperCase() ?? "";
+  if (!isStellarAddress(address)) return problem(400, "That is not an account address.");
   try {
-    const profile = await deps.store.byUser(who.userId);
+    const profile = await deps.store.byUser(address);
     return profile ? json({ address: profile.address, name: profile.name }) : problem(404, "No name yet.");
   } catch {
     return problem(503, "Names are not available right now.");
@@ -63,11 +57,6 @@ export async function handleProfileGet(request: Request, deps: ProfileDeps): Pro
 
 /** POST /api/profile  { address, name, issuedAt, signature } : sets your name. */
 export async function handleProfilePost(request: Request, deps: ProfileDeps): Promise<Response> {
-  const who = await signedIn(request, deps);
-  if (who instanceof Response) return who;
-  const slow = limited(deps.writes, who.userId);
-  if (slow) return slow;
-
   const text = await readBody(request, 8 * 1024);
   if (text === null) return problem(413, "That request is too large.");
   let body: Record<string, unknown>;
@@ -83,14 +72,17 @@ export async function handleProfilePost(request: Request, deps: ProfileDeps): Pr
   if (typeof name !== "string" || name.length > 256) return problem(400, "Give your character a name.");
   if (typeof issuedAt !== "number" || !Number.isSafeInteger(issuedAt)) return problem(400, "That request has no time on it.");
   if (typeof signature !== "string" || signature.length === 0 || signature.length > 8_000) return problem(400, "That request is not signed.");
+  // the account is the user: it signs as itself, and its budget is its own
+  const account = address.toUpperCase();
+  const slow = limited(deps.writes, account);
+  if (slow) return slow;
 
   const checked = checkName(name);
   if (!checked.ok) return problem(400, checked.error);
   const now = (deps.now ?? Date.now)();
   if (issuedAt > now + 60_000 || now - issuedAt > PROFILE_MESSAGE_TTL_MS) return problem(400, "That request expired. Try again.");
 
-  const account = address;
-  const message = profileMessage({ address: account, name: checked.name, userId: who.userId, network: deps.network, issuedAt });
+  const message = profileMessage({ address: account, name: checked.name, userId: account, network: deps.network, issuedAt });
   let valid: boolean;
   try {
     valid = await deps.verifySignature(account, message, signature);
@@ -104,10 +96,32 @@ export async function handleProfilePost(request: Request, deps: ProfileDeps): Pr
 
   let result;
   try {
-    result = await deps.store.claim({ address: account, name: checked.name, userId: who.userId, updatedAt: issuedAt });
+    result = await deps.store.claim({ address: account, name: checked.name, userId: account, updatedAt: issuedAt });
   } catch {
     return problem(503, "We couldn't save your name. Try again.");
   }
   if (!result.ok) return problem(409, result.reason === "taken" ? "That name is taken. Pick another one." : "A newer change is already saved.");
   return json({ address: account, name: checked.name });
+}
+
+/** POST /api/profile/passkey  { address, credentialId, publicKey } : files the passkey that signs for an account. */
+export async function handlePasskeyPost(request: Request, deps: ProfileDeps): Promise<Response> {
+  const slow = limited(deps.registrations, clientKey(request));
+  if (slow) return slow;
+  const text = await readBody(request, 4 * 1024);
+  if (text === null) return problem(413, "That request is too large.");
+  let body: unknown;
+  try {
+    body = JSON.parse(text);
+  } catch {
+    return problem(400, "Send the account, the credential id and the public key.");
+  }
+  let result;
+  try {
+    result = await registerPasskey(body, deps.passkeys);
+  } catch {
+    return problem(503, "We couldn't save your passkey right now. Try again.");
+  }
+  if (!result.ok) return problem(result.status, result.error);
+  return json({ ok: true }, result.created ? 201 : 200);
 }

@@ -5,10 +5,10 @@
 
 export type SavedName = { address: string; name: string };
 
-/** Your own saved name, or null when there is none yet (or it can't be read right now). */
-export async function fetchMyName(token: string): Promise<SavedName | null> {
+/** The name this account saved, or null when there is none yet (or it can't be read right now). */
+export async function fetchMyName(address: string): Promise<SavedName | null> {
   try {
-    const res = await fetch("/api/profile", { headers: { authorization: `Bearer ${token}` }, cache: "no-store" });
+    const res = await fetch(`/api/profile?address=${encodeURIComponent(address)}`, { cache: "no-store" });
     return res.ok ? ((await res.json()) as SavedName) : null;
   } catch {
     return null;
@@ -17,12 +17,12 @@ export async function fetchMyName(token: string): Promise<SavedName | null> {
 
 export type SaveResult = { ok: true; value: SavedName } | { ok: false; error: string };
 
-/** Saves a name the account signed (see profileMessage). */
-export async function saveMyName(token: string, body: { address: string; name: string; issuedAt: number; signature: string }): Promise<SaveResult> {
+/** Saves a name the account signed with its passkey (see profileMessage). */
+export async function saveMyName(body: { address: string; name: string; issuedAt: number; signature: string }): Promise<SaveResult> {
   try {
     const res = await fetch("/api/profile", {
       method: "POST",
-      headers: { "content-type": "application/json", authorization: `Bearer ${token}` },
+      headers: { "content-type": "application/json" },
       body: JSON.stringify(body),
       cache: "no-store",
     });
