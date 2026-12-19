@@ -257,8 +257,22 @@ async function registerPasskey(p: PasskeyIdentity) {
   if (!res.ok) throw new Error(`passkey filing refused: ${res.status}`);
 }
 
+/**
+ * Asks GET /api/relay once, right away, and hands back the settled answer on every later call.
+ * Safari only shows a passkey prompt while the click's user activation lasts, so the click handler
+ * must not wait on the network before WebAuthn; by the time anyone clicks, this has long settled.
+ * A failed or unreadable answer counts as on: the relay then answers for itself.
+ */
+export function prefetchRelayStatus(fetcher: typeof fetch = fetch): () => Promise<boolean> {
+  const status = fetcher("/api/relay", { cache: "no-store" })
+    .then(async (res) => (res.ok ? (await res.json()).configured !== false : true))
+    .catch(() => true);
+  return () => status;
+}
+
 function browserDeps(storage: StorageAdapter = new LocalStorageAdapter()): WalletDeps {
   let kit: SmartAccountKit | undefined;
+  const relayConfigured = prefetchRelayStatus();
   return {
     kit: () =>
       (kit ??= new SmartAccountKit({
@@ -275,11 +289,7 @@ function browserDeps(storage: StorageAdapter = new LocalStorageAdapter()): Walle
         webAuthn: { startRegistration, startAuthentication },
       })),
     webauthnSupported: () => typeof window !== "undefined" && browserSupportsWebAuthn(),
-    async relayConfigured() {
-      const res = await fetch("/api/relay", { cache: "no-store" });
-      if (!res.ok) return true; // unknown: let the relay answer for itself
-      return (await res.json()).configured !== false;
-    },
+    relayConfigured,
     buildTransaction: (call) =>
       contract.AssembledTransaction.build({
         contractId: call.contract,

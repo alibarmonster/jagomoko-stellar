@@ -5,7 +5,7 @@ import { createCalls } from "../chain/calls";
 import { CONTRACTS, NETWORK_PASSPHRASE, RPC_URL } from "../chain/config";
 import { friendlyError, RELAY_OFF } from "../chain/errors";
 import { ACCOUNT_WASM_HASH, RELAYER_URL, WEBAUTHN_VERIFIER_ADDRESS } from "./kit-config";
-import { createWalletController, makeAccount, type WalletDeps, type WalletKit } from "./use-smart-account";
+import { createWalletController, makeAccount, prefetchRelayStatus, type WalletDeps, type WalletKit } from "./use-smart-account";
 
 const NO_PASSKEYS = "This browser can't use passkeys. Try Chrome, Safari or Edge.";
 const cancelled = () => new DOMException("The operation either timed out or was not allowed.", "NotAllowedError");
@@ -281,5 +281,24 @@ describe("wallet: the account", () => {
     const signed = await account.signMessage("jagomoko: set my character name");
     expect(JSON.parse(signed)).toEqual(assertion);
     expect(signChallenge).toHaveBeenCalledWith("cred-1", hash(new TextEncoder().encode("jagomoko: set my character name")));
+  });
+});
+
+describe("prefetchRelayStatus", () => {
+  // Safari drops the passkey prompt if the click handler waits on the network first,
+  // so the relay status is fetched once up front and the click only reads the settled answer.
+  it("fetches once, before any click, and reuses the answer", async () => {
+    const fetcher = vi.fn(async () => new Response(JSON.stringify({ configured: false }), { status: 200 }));
+    const status = prefetchRelayStatus(fetcher);
+    expect(fetcher).toHaveBeenCalledTimes(1);
+    expect(await status()).toBe(false);
+    expect(await status()).toBe(false);
+    expect(fetcher).toHaveBeenCalledTimes(1);
+  });
+
+  it("treats a failed or unreadable status as on, so the relay answers for itself", async () => {
+    expect(await prefetchRelayStatus(vi.fn(async () => { throw new Error("offline"); }))()).toBe(true);
+    expect(await prefetchRelayStatus(vi.fn(async () => new Response("nope", { status: 500 })))()).toBe(true);
+    expect(await prefetchRelayStatus(vi.fn(async () => new Response("not json", { status: 200 })))()).toBe(true);
   });
 });
