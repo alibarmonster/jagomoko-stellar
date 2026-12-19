@@ -1,3 +1,4 @@
+import { generateKeyPairSync } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import { Address, hash, Keypair, nativeToScVal, Operation, StrKey, xdr } from "@stellar/stellar-sdk";
 import { createCalls, type Call, type CallBuilders } from "../chain/calls";
@@ -72,16 +73,35 @@ function hex(value: string) {
   return Uint8Array.from(value.match(/../g) ?? [], (b) => Number.parseInt(b, 16));
 }
 
-function deploy(opts: { wasm?: string; deployer?: string; verifier?: string; salt?: Uint8Array; signers?: number; policies?: boolean; subs?: boolean; authDeployer?: string } = {}) {
-  const publicKey = new Uint8Array(65).fill(3);
-  publicKey[0] = 0x04;
-  const keyData = new Uint8Array([...publicKey, ...CREDENTIAL_ID]);
+/** A real uncompressed P-256 point, as a passkey's attestation gives it. */
+function p256PublicKey(): Uint8Array {
+  const jwk = generateKeyPairSync("ec", { namedCurve: "P-256" }).publicKey.export({ format: "jwk" }) as { x: string; y: string };
+  return new Uint8Array([4, ...Buffer.from(jwk.x, "base64url"), ...Buffer.from(jwk.y, "base64url")]);
+}
+const PUBLIC_KEY = p256PublicKey();
+
+type DeployOpts = {
+  wasm?: string;
+  deployer?: string;
+  verifier?: string;
+  salt?: Uint8Array;
+  signers?: number;
+  policies?: boolean;
+  subs?: boolean;
+  authDeployer?: string;
+  publicKey?: Uint8Array;
+  credentialId?: Uint8Array;
+};
+
+function deploy(opts: DeployOpts = {}) {
+  const credentialId = opts.credentialId ?? CREDENTIAL_ID;
+  const keyData = new Uint8Array([...(opts.publicKey ?? PUBLIC_KEY), ...credentialId]);
   const signer = xdr.ScVal.scvVec([xdr.ScVal.scvSymbol("External"), addr(opts.verifier ?? WEBAUTHN_VERIFIER_ADDRESS), xdr.ScVal.scvBytes(keyData)]);
   const policies = opts.policies ? [new xdr.ScMapEntry({ key: addr(STRANGER), val: xdr.ScVal.scvVoid() })] : [];
   const op = Operation.createCustomContract({
     address: Address.fromString(opts.deployer ?? SHARED_DEPLOYER),
     wasmHash: hex(opts.wasm ?? ACCOUNT_WASM_HASH),
-    salt: opts.salt ?? hash(CREDENTIAL_ID),
+    salt: opts.salt ?? hash(credentialId),
     constructorArgs: [xdr.ScVal.scvVec(Array.from({ length: opts.signers ?? 1 }, () => signer)), xdr.ScVal.scvMap(policies)],
   });
   const body = op.body;
@@ -221,6 +241,37 @@ describe("relay policy: wallet deploys", () => {
       deploy({ policies: true }),
     ];
     for (const { func, auth } of cases) expect(check(func, auth)).toMatchObject({ ok: false, status: 403 });
+  });
+
+  it("bounds the credential id by the account's 256-byte key-data limit: 1..=191 bytes after the key", () => {
+    const longest = deploy({ credentialId: new Uint8Array(191).fill(1) });
+    expect(check(longest.func, longest.auth).ok).toBe(true);
+    for (const size of [192, 12_000]) {
+      const { func, auth } = deploy({ credentialId: new Uint8Array(size).fill(1) });
+      expect(check(func, auth)).toMatchObject({ ok: false, status: 403, reason: expect.stringMatching(/credential id/) });
+    }
+  });
+
+  it("requires an uncompressed P-256 point on the curve as the key", () => {
+    const compressed = new Uint8Array([2, ...PUBLIC_KEY.slice(1)]);
+    const offCurve = new Uint8Array([4, ...new Uint8Array(64).fill(3)]);
+    for (const publicKey of [compressed, offCurve]) {
+      const { func, auth } = deploy({ publicKey });
+      expect(check(func, auth)).toMatchObject({ ok: false, status: 403, reason: expect.stringMatching(/P-256/) });
+    }
+  });
+
+  it("rejects a CreateContract (v1) host function, even with the account WASM", () => {
+    const { func } = deploy();
+    if (func.type !== "hostFunctionTypeCreateContractV2") throw new Error("unexpected host function");
+    const v1 = xdr.HostFunction.hostFunctionTypeCreateContract(
+      new xdr.CreateContractArgs({ contractIdPreimage: func.createContractV2.contractIdPreimage, executable: func.createContractV2.executable }),
+    );
+    const root = new xdr.SorobanAuthorizedInvocation({
+      function: xdr.SorobanAuthorizedFunction.sorobanAuthorizedFunctionTypeCreateContractHostFn(v1.createContract),
+      subInvocations: [],
+    });
+    expect(check(v1, [entry(root, "address", SHARED_DEPLOYER)])).toMatchObject({ ok: false, status: 403, reason: expect.stringMatching(/only jagomoko calls/) });
   });
 
   it("rejects deploy authorization that does more than the deploy", () => {

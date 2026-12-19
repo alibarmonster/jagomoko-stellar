@@ -1,3 +1,4 @@
+import { createPublicKey } from "node:crypto";
 import { Address, hash, xdr } from "@stellar/stellar-sdk";
 import type { Contracts } from "../chain/config";
 import { ACCOUNT_WASM_HASH, SHARED_DEPLOYER, WEBAUTHN_VERIFIER_ADDRESS } from "../wallet/kit-config";
@@ -8,7 +9,8 @@ import { ACCOUNT_WASM_HASH, SHARED_DEPLOYER, WEBAUTHN_VERIFIER_ADDRESS } from ".
  *  1. a call to a jagomoko contract, with a method one of the screens sends (lib/chain/calls.ts; a test
  *     checks this list against every builder there, so the two cannot drift apart);
  *  2. the deploy of a viewer's passkey wallet, exactly as smart-account-kit builds it: CreateContractV2
- *     from the kit's shared deployer, with the kit's account WASM and one passkey signer on our verifier.
+ *     from the kit's shared deployer, with the kit's account WASM and one passkey signer on our verifier
+ *     (a P-256 key on the curve and a credential id of 1..=191 bytes), and no constructor policies.
  *
  * Everything else is refused with a reason. The authorization entries are read too: each must be an
  * address credential (a source-account credential would authorize as the relayer's own channel
@@ -36,6 +38,15 @@ export const ALLOWED_METHODS: Readonly<Record<CallableContract, readonly string[
 
 /** What a token may be asked for inside an authorized call: only the transfer a jagomoko contract makes. */
 const TOKEN_METHODS_IN_TREE = new Set(["transfer"]);
+
+/**
+ * A passkey signer's key data is the 65-byte uncompressed P-256 key followed by the credential id
+ * (smart-account-kit dist/utils.js buildKeyData). The account contract caps External key data at 256
+ * bytes (MAX_EXTERNAL_KEY_SIZE: smart-account-kit dist/constants.js lines 42-43, enforced client-side by
+ * validateExternalKeySize in dist/validation.js lines 35-39), so the credential id is 1..=191 bytes.
+ */
+const P256_KEY_BYTES = 65;
+const MAX_KEY_DATA_BYTES = 256;
 
 const MAX_AUTH_ENTRIES = 8;
 const MAX_TREE_DEPTH = 8;
@@ -149,8 +160,23 @@ function checkDeployArgs(create: xdr.CreateContractArgsV2) {
   }
   if (verifier?.type !== "scvAddress" || addressOf(verifier.address, "the verifier") !== WEBAUTHN_VERIFIER_ADDRESS) refuse("the passkey signer is not on our WebAuthn verifier");
   const key = keyData?.type === "scvBytes" ? keyData.bytes.toBytes() : new Uint8Array();
-  if (key.length <= 65 || key[0] !== 0x04) refuse("the passkey signer has no P-256 public key");
-  if (!bytesEqual(hash(key.subarray(65)), preimage.fromAddress.salt.toBytes())) refuse("the deploy salt does not match the passkey");
+  if (key.length <= P256_KEY_BYTES || key.length > MAX_KEY_DATA_BYTES) {
+    refuse(`the passkey credential id must be 1 to ${MAX_KEY_DATA_BYTES - P256_KEY_BYTES} bytes`);
+  }
+  if (!isP256Point(key.subarray(0, P256_KEY_BYTES))) refuse("the passkey signer's key is not an uncompressed P-256 point");
+  if (!bytesEqual(hash(key.subarray(P256_KEY_BYTES)), preimage.fromAddress.salt.toBytes())) refuse("the deploy salt does not match the passkey");
+}
+
+/** 0x04 ‖ x ‖ y, and (x, y) on the P-256 curve (node's key import refuses a point off the curve). */
+function isP256Point(raw: Uint8Array): boolean {
+  if (raw.length !== P256_KEY_BYTES || raw[0] !== 0x04) return false;
+  const b64 = (bytes: Uint8Array) => Buffer.from(bytes).toString("base64url");
+  try {
+    createPublicKey({ key: { kty: "EC", crv: "P-256", x: b64(raw.subarray(1, 33)), y: b64(raw.subarray(33, 65)) }, format: "jwk" });
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 function checkDeploy(create: xdr.CreateContractArgsV2, auth: xdr.SorobanAuthorizationEntry[]): RelayVerdict {
