@@ -1,0 +1,23 @@
+{
+  "name": "jagomoko-indexer-stellar",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "codegen": "bun scripts/codegen.ts",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run --test-timeout=20000"
+  },
+  "dependencies": {
+    "@stellar/stellar-sdk": "17.5.0",
+    "graphql": "17.1.0",
+    "pg": "8.23.1"
+  },
+  "devDependencies": {
+    "@electric-sql/pglite": "0.6.1",
+    "@types/node": "24.12.2",
+    "@types/pg": "8.23.1",
+    "typescript": "6.0.3",
+    "vitest": "4.1.0"
+  }
+}

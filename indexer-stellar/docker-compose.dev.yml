@@ -1,0 +1,39 @@
+# Local Postgres + Hasura for the Stellar indexer (dev and live checks).
+#   docker compose -f docker-compose.dev.yml up -d
+#   DATABASE_URL=postgres://postgres:testing@localhost:5433/indexer
+#   HASURA_URL=http://localhost:8080 (admin secret: testing)
+# Postgres listens on 5433 on the host so it does not clash with a local Postgres.
+services:
+  postgres:
+    image: postgres:18.3
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: testing
+      POSTGRES_DB: indexer
+    ports:
+      - "5433:5432"
+    volumes:
+      # postgres 18 keeps its data under /var/lib/postgresql/<major>/docker
+      - pgdata:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d indexer"]
+      interval: 2s
+      timeout: 5s
+      retries: 30
+
+  hasura:
+    image: hasura/graphql-engine:v2.43.0
+    depends_on:
+      postgres:
+        condition: service_healthy
+    ports:
+      - "8080:8080"
+    environment:
+      HASURA_GRAPHQL_DATABASE_URL: postgres://postgres:testing@postgres:5432/indexer
+      HASURA_GRAPHQL_ADMIN_SECRET: testing
+      HASURA_GRAPHQL_ENABLE_CONSOLE: "true"
+      # BigInt columns are numeric: send them as strings so large values keep full precision
+      HASURA_GRAPHQL_STRINGIFY_NUMERIC_TYPES: "true"
+
+volumes:
+  pgdata:
