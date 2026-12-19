@@ -17,7 +17,7 @@ COPY . .
 ARG NEXT_PUBLIC_SAMPLE_DATA=false
 ARG NEXT_PUBLIC_CHAIN_MODE=true
 ARG NEXT_PUBLIC_STELLAR_RPC_URL=https://soroban-testnet.stellar.org
-ARG NEXT_PUBLIC_REPO_URL=https://github.com/alibarmonster/jagomoko
+ARG NEXT_PUBLIC_REPO_URL=https://github.com/alibarmonster/jagomoko-stellar
 ARG NEXT_PUBLIC_SITE_URL=
 # Also set during the build so pages that read the indexer are rendered per request instead of
 # being frozen at build time (nothing is fetched from it during the build).

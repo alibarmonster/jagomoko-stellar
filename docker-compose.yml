@@ -85,7 +85,7 @@ services:
         NEXT_PUBLIC_SAMPLE_DATA: "false"
         NEXT_PUBLIC_CHAIN_MODE: ${NEXT_PUBLIC_CHAIN_MODE:-true}
         NEXT_PUBLIC_STELLAR_RPC_URL: ${STELLAR_RPC_URL:-https://soroban-testnet.stellar.org}
-        NEXT_PUBLIC_REPO_URL: ${NEXT_PUBLIC_REPO_URL:-https://github.com/alibarmonster/jagomoko}
+        NEXT_PUBLIC_REPO_URL: ${NEXT_PUBLIC_REPO_URL:-https://github.com/alibarmonster/jagomoko-stellar}
         NEXT_PUBLIC_SITE_URL: ${NEXT_PUBLIC_SITE_URL:-}
         INDEXER_GRAPHQL_URL: http://hasura:8080/v1/graphql
     depends_on:

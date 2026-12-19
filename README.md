@@ -36,9 +36,8 @@ This branch (`stellar`) is the Stellar port of jagomoko, built for **Stellar Hac
 You need Docker with Compose v2 and free ports 3000 and 8080 (you can change them in `.env`).
 
 ```bash
-git clone https://github.com/alibarmonster/jagomoko
-cd jagomoko
-git switch stellar
+git clone -b stellar https://github.com/alibarmonster/jagomoko-stellar
+cd jagomoko-stellar
 cp .env.example .env
 docker compose up --build
 ```

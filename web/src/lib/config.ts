@@ -15,7 +15,7 @@ export const LAYER_LOCAL = SAMPLE_DATA;
  */
 export const CHAIN_MODE = process.env.NEXT_PUBLIC_CHAIN_MODE === "true";
 
-export const REPO_URL = process.env.NEXT_PUBLIC_REPO_URL ?? "https://github.com/alibarmonster/jagomoko";
+export const REPO_URL = process.env.NEXT_PUBLIC_REPO_URL ?? "https://github.com/alibarmonster/jagomoko-stellar";
 
 export const SITE = {
   name: "jagomoko",
