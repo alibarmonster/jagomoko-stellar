@@ -3,7 +3,8 @@ import deployment from "./deployment.json";
 
 /** Stellar testnet. Links go to StellarExpert. */
 export const NETWORK_PASSPHRASE = "Test SDF Network ; September 2015";
-export const RPC_URL = "https://soroban-testnet.stellar.org";
+/** The Soroban RPC every read, simulation and wallet uses (NEXT_PUBLIC_STELLAR_RPC_URL, else the public testnet RPC). */
+export const RPC_URL = process.env.NEXT_PUBLIC_STELLAR_RPC_URL || "https://soroban-testnet.stellar.org";
 
 /**
  * The all-zero account (a valid G… address). An anonymous tip names it instead of the tipper (the

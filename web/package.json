@@ -12,6 +12,9 @@
     "mascots": "node scripts/mascots.mjs"
   },
   "dependencies": {
+    "@openzeppelin/relayer-plugin-channels": "0.21.1",
+    "@simplewebauthn/browser": "13.3.0",
+    "@simplewebauthn/server": "13.3.3",
     "@stellar/stellar-sdk": "17.5.0",
     "class-variance-authority": "0.7.1",
     "clsx": "2.1.1",
@@ -23,6 +26,7 @@
     "react": "19.3.0",
     "react-dom": "19.3.0",
     "simple-icons": "16.33.0",
+    "smart-account-kit": "0.11.1",
     "tailwind-merge": "3.7.0",
     "uqr": "0.1.3",
     "zod": "4.6.5"
