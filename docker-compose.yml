@@ -1,0 +1,112 @@
+# One-command local run of jagomoko on Stellar testnet:
+#
+#   cp .env.example .env && docker compose up --build
+#
+# Then open http://localhost:3000 (Hasura GraphQL: http://localhost:8080, admin secret "testing").
+#   postgres  the indexer's database (internal only, no host port)
+#   hasura    GraphQL over that database
+#   indexer   indexer-stellar: tables, Hasura tracking, the committed snapshot on an empty database,
+#             then polls Stellar testnet RPC for new jagomoko events
+#   web       the Next.js app (production build), reading the indexer through Hasura on the server
+#
+# The password and admin secret "testing" are for this local stack only.
+name: jagomoko
+
+services:
+  postgres:
+    image: postgres:18.3
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: testing
+      POSTGRES_DB: indexer
+    volumes:
+      # postgres 18 keeps its data under /var/lib/postgresql/<major>/docker
+      - pgdata:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d indexer"]
+      interval: 2s
+      timeout: 5s
+      retries: 30
+    restart: unless-stopped
+
+  hasura:
+    image: hasura/graphql-engine:v2.43.0
+    depends_on:
+      postgres:
+        condition: service_healthy
+    ports:
+      - "${HASURA_PORT:-8080}:8080"
+    environment:
+      HASURA_GRAPHQL_DATABASE_URL: postgres://postgres:testing@postgres:5432/indexer
+      HASURA_GRAPHQL_ADMIN_SECRET: testing
+      HASURA_GRAPHQL_ENABLE_CONSOLE: "true"
+      # BigInt columns are numeric: send them as strings so large values keep full precision
+      HASURA_GRAPHQL_STRINGIFY_NUMERIC_TYPES: "true"
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://localhost:8080/healthz || exit 1"]
+      interval: 3s
+      timeout: 5s
+      retries: 60
+      start_period: 10s
+    restart: unless-stopped
+
+  indexer:
+    build: ./indexer-stellar
+    depends_on:
+      postgres:
+        condition: service_healthy
+      hasura:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgres://postgres:testing@postgres:5432/indexer
+      HASURA_URL: http://hasura:8080
+      HASURA_ADMIN_SECRET: testing
+      RPC_URL: ${STELLAR_RPC_URL:-https://soroban-testnet.stellar.org}
+    # ready once the tables are tracked in Hasura and the snapshot (or a first poll) wrote the chain head
+    healthcheck:
+      test:
+        - CMD
+        - bun
+        - -e
+        - >-
+          fetch("http://hasura:8080/v1/graphql", { method: "POST", headers: { "x-hasura-admin-secret": "testing" },
+          body: JSON.stringify({ query: "{ chain_metadata { block_height } }" }) })
+          .then((r) => r.json()).then((j) => process.exit(j.data?.chain_metadata?.length ? 0 : 1), () => process.exit(1))
+      interval: 3s
+      timeout: 10s
+      retries: 100
+      start_period: 10s
+    restart: unless-stopped
+
+  web:
+    build:
+      context: ./web
+      args:
+        NEXT_PUBLIC_SAMPLE_DATA: "false"
+        NEXT_PUBLIC_CHAIN_MODE: ${NEXT_PUBLIC_CHAIN_MODE:-true}
+        NEXT_PUBLIC_STELLAR_RPC_URL: ${STELLAR_RPC_URL:-https://soroban-testnet.stellar.org}
+        NEXT_PUBLIC_REPO_URL: ${NEXT_PUBLIC_REPO_URL:-https://github.com/alibarmonster/jagomoko}
+        NEXT_PUBLIC_SITE_URL: ${NEXT_PUBLIC_SITE_URL:-}
+        INDEXER_GRAPHQL_URL: http://hasura:8080/v1/graphql
+    depends_on:
+      hasura:
+        condition: service_healthy
+      indexer:
+        condition: service_healthy
+    ports:
+      - "${WEB_PORT:-3000}:3000"
+    environment:
+      # server side only: the browser never talks to Hasura, it reads through the app's /api routes
+      INDEXER_GRAPHQL_URL: http://hasura:8080/v1/graphql
+      INDEXER_GRAPHQL_SECRET: testing
+      # optional: without it /api/relay answers 503 and the app stays read-only
+      CHANNELS_BASE_URL: ${CHANNELS_BASE_URL:-https://channels.openzeppelin.com/testnet}
+      CHANNELS_API_KEY: ${CHANNELS_API_KEY:-}
+    volumes:
+      # character names (no Upstash Redis here, so they live in a file)
+      - webdata:/app/.data
+    restart: unless-stopped
+
+volumes:
+  pgdata:
+  webdata:

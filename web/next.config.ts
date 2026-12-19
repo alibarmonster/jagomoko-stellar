@@ -8,6 +8,8 @@ const securityHeaders = [
 ];
 
 const config: NextConfig = {
+  // the Docker image (web/Dockerfile) ships the self-contained server only; other hosts keep the default
+  ...(process.env.NEXT_OUTPUT === "standalone" ? { output: "standalone" as const } : {}),
   reactStrictMode: true,
   poweredByHeader: false,
   // the floating "N" of `next dev` would otherwise show up in the OBS browser source

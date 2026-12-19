@@ -1,0 +1,9 @@
+node_modules
+test
+scripts
+.env
+.env.*
+*.log
+docker-compose.dev.yml
+Dockerfile
+.dockerignore
