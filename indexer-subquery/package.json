@@ -9,7 +9,7 @@
     "build": "bun scripts/codegen.ts && node scripts/build.mjs",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
-    "publish:ipfs": "subql publish -f project.yaml",
+    "publish:ipfs": "bun run build && node scripts/publish.mjs",
     "compare": "bun scripts/compare.ts"
   },
   "dependencies": {
