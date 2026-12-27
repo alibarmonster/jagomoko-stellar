@@ -1,5 +1,6 @@
 /**
- * Server-only GraphQL client for the indexer (indexer-stellar, served by Hasura). It never runs in the browser: the
+ * Server-only GraphQL client for the indexer (indexer-stellar served by Hasura, or the same handlers on SubQuery with
+ * INDEXER_KIND=subquery: ./subquery.ts translates the queries). It never runs in the browser: the
  * endpoint and any admin secret stay on the server, and the browser reads through our own
  * /api routes. Everything returned is already a view-model from ./types.
  */
@@ -8,6 +9,7 @@ import type { Usd } from "../utils/money";
 import { applyNames, displayName, type NameBook } from "../profile/name";
 import { nameBook } from "../server/profiles";
 import { cachedQuery } from "../server/gql-cache";
+import { fromSubquery, toSubquery } from "./subquery";
 import type { Activity, Battle, Bounty, ClipsData, Creator, Guild, JuryCase, Member, Player, Proposal, ProtocolStats, Quest, World } from "./types";
 import { EMPTY_MINE, type Mine } from "./mine";
 import {
@@ -49,6 +51,9 @@ export class IndexerError extends Error {}
 
 export const indexerConfigured = () => Boolean(process.env.INDEXER_GRAPHQL_URL);
 
+/** Which indexer INDEXER_GRAPHQL_URL points at: Hasura over indexer-stellar (default) or SubQuery. */
+export const indexerKind = (): "hasura" | "subquery" => (process.env.INDEXER_KIND === "subquery" ? "subquery" : "hasura");
+
 /** A query to the indexer, answered from the short shared cache when it can be (lib/server/gql-cache.ts). */
 async function gql<T>(query: string, variables: Record<string, unknown> = {}, ttlMs = 10_000): Promise<T> {
   return cachedQuery(query, variables, ttlMs, () => ask<T>(query, variables));
@@ -58,12 +63,14 @@ async function ask<T>(query: string, variables: Record<string, unknown>): Promis
   const url = process.env.INDEXER_GRAPHQL_URL;
   if (!url) throw new IndexerError("INDEXER_GRAPHQL_URL is not set");
   const secret = process.env.INDEXER_GRAPHQL_SECRET;
+  // The queries are written for Hasura; for SubQuery they are re-spelled and the answer reshaped.
+  const translated = indexerKind() === "subquery" ? toSubquery(query) : undefined;
   let res: Response;
   try {
     res = await fetch(url, {
       method: "POST",
-      headers: { "content-type": "application/json", ...(secret ? { "x-hasura-admin-secret": secret } : {}) },
-      body: JSON.stringify({ query, variables }),
+      headers: { "content-type": "application/json", ...(secret && !translated ? { "x-hasura-admin-secret": secret } : {}) },
+      body: JSON.stringify({ query: translated?.query ?? query, variables }),
       cache: "no-store",
       signal: AbortSignal.timeout(8_000),
     });
@@ -73,7 +80,7 @@ async function ask<T>(query: string, variables: Record<string, unknown>): Promis
   if (!res.ok) throw new IndexerError(`The live data service answered ${res.status}`);
   const json = (await res.json()) as { data?: T; errors?: { message: string }[] };
   if (json.errors?.length || !json.data) throw new IndexerError(json.errors?.[0]?.message ?? "Empty answer from the live data service");
-  return json.data;
+  return translated ? fromSubquery<T>(json.data as Record<string, unknown>, translated) : json.data;
 }
 
 // ---- selections ---------------------------------------------------------------------------------
@@ -137,7 +144,7 @@ async function fetchTopBackers(questIds: string[], names: NameOf): Promise<Map<s
   if (questIds.length === 0) return out;
   const d = await gql<{ Backing: { quest_id: string; backer?: PersonRow | null }[] }>(
     `query Backers($ids: [String!]!) {
-      Backing(where: { quest_id: { _in: $ids }, backer_id: { _is_null: false } }, order_by: { amount: desc }, limit: 400) { quest_id backer { id name role level } }
+      Backing(where: { quest_id: { _in: $ids }, backer_id: { _is_null: false } }, order_by: [{ amount: desc }, { id: asc }], limit: 400) { quest_id backer { id name role level } }
     }`,
     { ids: questIds },
   );
@@ -169,7 +176,7 @@ async function fetchDeposits(ids: string[]): Promise<Map<string, DepositRow>> {
 export async function fetchRealm(handleKey: string): Promise<World | null> {
   const first = await gql<{ Creator: (CreatorRow & { moderators: { account: string }[] })[] }>(
     `query Realm($key: String!) {
-      Creator(where: { handleKey: { _eq: $key } }, order_by: { createdAt: asc }, limit: 1) {
+      Creator(where: { handleKey: { _eq: $key } }, order_by: [{ createdAt: asc }, { id: asc }], limit: 1) {
         ${CREATOR}
         moderators(where: { enabled: { _eq: true } }) { account }
       }
@@ -190,12 +197,12 @@ export async function fetchRealm(handleKey: string): Promise<World | null> {
     done: { id: string }[];
   }>(
     `query RealmLists($creator: String!) {
-      Quest(where: { creator_id: { _eq: $creator } }, order_by: { createdAt: desc }, limit: 50) { ${QUEST} }
-      Battle(where: { creator_id: { _eq: $creator } }, order_by: { createdAt: desc }, limit: 50) { ${BATTLE} }
-      Proposal(where: { creator_id: { _eq: $creator } }, order_by: { createdAt: desc }, limit: 30) { ${PROPOSAL} }
-      JuryCase(where: { creator_id: { _eq: $creator } }, order_by: { openedAt: desc }, limit: 30) { ${JURY_CASE} }
-      Activity(where: { creator_id: { _eq: $creator } }, order_by: { timestamp: desc }, limit: 40) { ${ACTIVITY} }
-      top: Player(order_by: { xp: desc }, limit: 100) { ${PLAYER} }
+      Quest(where: { creator_id: { _eq: $creator } }, order_by: [{ createdAt: desc }, { id: desc }], limit: 50) { ${QUEST} }
+      Battle(where: { creator_id: { _eq: $creator } }, order_by: [{ createdAt: desc }, { id: desc }], limit: 50) { ${BATTLE} }
+      Proposal(where: { creator_id: { _eq: $creator } }, order_by: [{ createdAt: desc }, { id: desc }], limit: 30) { ${PROPOSAL} }
+      JuryCase(where: { creator_id: { _eq: $creator } }, order_by: [{ openedAt: desc }, { id: desc }], limit: 30) { ${JURY_CASE} }
+      Activity(where: { creator_id: { _eq: $creator } }, order_by: [{ timestamp: desc }, { id: desc }], limit: 40) { ${ACTIVITY} }
+      top: Player(order_by: [{ xp: desc }, { id: asc }], limit: 100) { ${PLAYER} }
       Protocol(where: { id: { _eq: "global" } }) { creators players totalVolume totalTreasury quests battles }
       done: Quest(where: { status: { _eq: "Succeeded" } }, limit: 1000) { id }
     }`,
@@ -260,7 +267,7 @@ export async function fetchRealm(handleKey: string): Promise<World | null> {
 
 async function fetchBounties(creatorId: string, limit: number): Promise<Bounty[]> {
   const d = await gql<{ Bounty: BountyRow[] }>(
-    `query Bounties($creator: String!, $limit: Int!) { Bounty(where: { creator_id: { _eq: $creator } }, order_by: { createdAt: desc }, limit: $limit) { ${BOUNTY} } }`,
+    `query Bounties($creator: String!, $limit: Int!) { Bounty(where: { creator_id: { _eq: $creator } }, order_by: [{ createdAt: desc }, { id: desc }], limit: $limit) { ${BOUNTY} } }`,
     { creator: creatorId, limit },
   );
   return d.Bounty.map(mapBounty);
@@ -269,7 +276,7 @@ async function fetchBounties(creatorId: string, limit: number): Promise<Bounty[]
 /** The id of the guild with this handle, or null. */
 async function creatorIdOf(handleKey: string): Promise<string | null> {
   const d = await gql<{ Creator: { id: string }[] }>(
-    `query Id($key: String!) { Creator(where: { handleKey: { _eq: $key } }, order_by: { createdAt: asc }, limit: 1) { id } }`,
+    `query Id($key: String!) { Creator(where: { handleKey: { _eq: $key } }, order_by: [{ createdAt: asc }, { id: asc }], limit: 1) { id } }`,
     { key: handleKey.toLowerCase() },
   );
   return d.Creator[0]?.id ?? null;
@@ -302,9 +309,9 @@ export async function fetchClips(handleKey: string): Promise<ClipsData | null> {
     async () => {
       const d = await gql<{ Bounty: BountyRow[]; Clip: ClipRow[]; Proposal: PayoutRow[] }>(
         `query Clips($creator: String!, $board: String!) {
-          Bounty(where: { creator_id: { _eq: $creator } }, order_by: { createdAt: desc }, limit: 20) { ${BOUNTY} }
-          Clip(where: { bounty: { creator_id: { _eq: $creator } } }, order_by: { createdAt: asc }, limit: 500) { ${CLIP} }
-          Proposal(where: { creator_id: { _eq: $creator }, recipient: { _eq: $board } }, order_by: { createdAt: desc }, limit: 20) { ${PROPOSAL} attachedTo_id returned }
+          Bounty(where: { creator_id: { _eq: $creator } }, order_by: [{ createdAt: desc }, { id: desc }], limit: 20) { ${BOUNTY} }
+          Clip(where: { bounty: { creator_id: { _eq: $creator } } }, order_by: [{ createdAt: asc }, { id: asc }], limit: 500) { ${CLIP} }
+          Proposal(where: { creator_id: { _eq: $creator }, recipient: { _eq: $board } }, order_by: [{ createdAt: desc }, { id: desc }], limit: 20) { ${PROPOSAL} attachedTo_id returned }
         }`,
         // before ClipBoard is deployed nothing can pay it, so the payout list is simply empty
         { creator: id, board: CLIP_BOARD },
@@ -375,8 +382,8 @@ export async function fetchBoard(): Promise<BoardData> {
     Creator: { id: string; handle: string; totalReceived: string; tipCount: number; quests: { id: string }[] }[];
     Clip: { author: string; won: boolean; bounty: { paidOut: string } | null }[];
   }>(`{
-    Player(order_by: { xp: desc }, limit: 50) { ${PLAYER} }
-    Creator(order_by: { totalReceived: desc }, limit: 20) { id handle totalReceived tipCount quests(limit: 1000) { id } }
+    Player(order_by: [{ xp: desc }, { id: asc }], limit: 50) { ${PLAYER} }
+    Creator(order_by: [{ totalReceived: desc }, { id: asc }], limit: 20) { id handle totalReceived tipCount quests(limit: 1000) { id } }
     Clip(where: { hidden: { _eq: false } }, limit: 1000) { author won bounty { paidOut } }
   }`);
   const members = await memberCounts(data.Creator.map((c) => c.id));
@@ -402,7 +409,7 @@ export interface JuryData {
 
 export async function fetchJury(): Promise<JuryData> {
   const first = await gql<{ JuryCase: JuryCaseRow[]; pool: { id: string }[] }>(`{
-    JuryCase(order_by: { openedAt: desc }, limit: 60) { ${JURY_CASE} }
+    JuryCase(order_by: [{ openedAt: desc }, { id: desc }], limit: 60) { ${JURY_CASE} }
     pool: Player(where: { enlisted: { _eq: true } }, limit: 1000) { id }
   }`);
   const questIds = first.JuryCase.filter((c) => c.marketType === "Quest").map((c) => c.marketId);
@@ -432,9 +439,9 @@ export interface MarketsData {
 
 export async function fetchMarkets(): Promise<MarketsData> {
   const data = await gql<{ Quest: QuestRow[]; Battle: BattleRow[]; Creator: CreatorRow[] }>(`{
-    Quest(order_by: { createdAt: desc }, limit: 200) { ${QUEST} }
-    Battle(order_by: { createdAt: desc }, limit: 200) { ${BATTLE} }
-    Creator(order_by: { createdAt: asc }, limit: 100) { ${CREATOR} }
+    Quest(order_by: [{ createdAt: desc }, { id: desc }], limit: 200) { ${QUEST} }
+    Battle(order_by: [{ createdAt: desc }, { id: desc }], limit: 200) { ${BATTLE} }
+    Creator(order_by: [{ createdAt: asc }, { id: asc }], limit: 100) { ${CREATOR} }
   }`);
   return { quests: data.Quest.map(mapQuest), battles: data.Battle.map(mapBattle), creators: data.Creator.map(mapCreator) };
 }
@@ -467,8 +474,8 @@ export async function fetchMine(address: string): Promise<Mine> {
       JuryVote(where: { juror: { _eq: $a } }) { juryCase_id verdict }
       ProposalVote(where: { voter: { _eq: $a } }) { proposal_id support weight }
       Quest(where: { disputer: { _eq: $a } }) { id }
-      Deposit(where: { from: { _eq: $a } }, order_by: { timestamp: desc }, limit: 40) { amount usdValue memo timestamp }
-      XPEvent(where: { player_id: { _eq: $a }, delta: { _gt: "0" } }, order_by: { timestamp: desc }, limit: 40) { delta kind timestamp }
+      Deposit(where: { from: { _eq: $a } }, order_by: [{ timestamp: desc }, { id: desc }], limit: 40) { amount usdValue memo timestamp }
+      XPEvent(where: { player_id: { _eq: $a }, delta: { _gt: "0" } }, order_by: [{ timestamp: desc }, { id: desc }], limit: 40) { delta kind timestamp }
       chain_metadata { latest_processed_block }
     }`,
     { a: address },
@@ -505,7 +512,7 @@ async function fetchMyGuilds(address: string): Promise<Pick<Mine, "guilds" | "cl
     Clip: { id: string; bounty_id: string }[];
   }>(
     `query MyGuilds($a: String!) {
-      Member(where: { player_id: { _eq: $a } }, order_by: { guildXp: desc }, limit: 50) { id creator_id guildXp creator { handle handleKey memberCount jago_id } }
+      Member(where: { player_id: { _eq: $a } }, order_by: [{ guildXp: desc }, { id: asc }], limit: 50) { id creator_id guildXp creator { handle handleKey memberCount jago_id } }
       ClipVote(where: { voter: { _eq: $a } }, limit: 200) { bountyId clip_id }
       Clip(where: { author: { _eq: $a } }, limit: 200) { id bounty_id }
     }`,

@@ -63,4 +63,5 @@ services:
     command:
       - --name=app
       - --playground
+      - --query-limit=1000 # the web asks for up to 1000 rows (the default cap is 100); same on OnFinality
       - --indexer=http://subquery-node:3000
