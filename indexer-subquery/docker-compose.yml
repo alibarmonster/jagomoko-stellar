@@ -1,0 +1,66 @@
+# Runs this SubQuery project locally (the same node and query service OnFinality hosts), for testing
+# before `bun run publish:ipfs`. Build first: `bun run build`. GraphQL: http://localhost:3001
+# The root docker-compose.yml (indexer-stellar + Hasura) is what the one-command run uses; this file
+# is only for working on the SubQuery deployment.
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_PASSWORD: postgres # local only
+    ports:
+      - "5434:5432"
+    volumes:
+      - ./docker/load-extensions.sh:/docker-entrypoint-initdb.d/load-extensions.sh:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  subquery-node:
+    image: subquerynetwork/subql-node-stellar:v6.2.0
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: unless-stopped
+    environment:
+      DB_USER: postgres
+      DB_PASS: postgres
+      DB_DATABASE: postgres
+      DB_HOST: postgres
+      DB_PORT: 5432
+    volumes:
+      - ./project.yaml:/app/project.yaml:ro
+      - ./schema.graphql:/app/schema.graphql:ro
+      - ./dist:/app/dist:ro
+    command:
+      - -f=/app
+      - --db-schema=app
+      - --workers=1
+      - --batch-size=5 # low, to stay under the public SDF endpoints' rate limits
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://subquery-node:3000/ready"]
+      interval: 3s
+      timeout: 5s
+      retries: 20
+
+  graphql-engine:
+    image: subquerynetwork/subql-query:v2.25.0
+    ports:
+      - "3001:3000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      subquery-node:
+        condition: service_healthy
+    restart: unless-stopped
+    environment:
+      DB_USER: postgres
+      DB_PASS: postgres
+      DB_DATABASE: postgres
+      DB_HOST: postgres
+      DB_PORT: 5432
+    command:
+      - --name=app
+      - --playground
+      - --indexer=http://subquery-node:3000

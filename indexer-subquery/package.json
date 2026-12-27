@@ -1,0 +1,32 @@
+{
+  "name": "jagomoko-indexer-subquery",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "The indexer-stellar handlers packaged as a SubQuery project, for hosting on OnFinality",
+  "scripts": {
+    "codegen": "bun scripts/codegen.ts",
+    "build": "bun scripts/codegen.ts && node scripts/build.mjs",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "publish:ipfs": "subql publish -f project.yaml",
+    "compare": "bun scripts/compare.ts"
+  },
+  "dependencies": {
+    "@stellar/stellar-sdk": "17.5.0",
+    "@subql/common-stellar": "4.6.0",
+    "@subql/types-stellar": "5.2.0",
+    "buffer": "6.0.3"
+  },
+  "devDependencies": {
+    "@subql/cli": "6.6.3",
+    "@types/node": "24.12.2",
+    "@types/pg": "8.23.1",
+    "esbuild": "0.28.2",
+    "graphql": "17.1.0",
+    "pg": "8.23.1",
+    "typescript": "6.0.3",
+    "vitest": "4.1.0",
+    "vm2": "3.9.19"
+  }
+}
