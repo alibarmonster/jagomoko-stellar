@@ -8,6 +8,8 @@ This branch (`stellar`) is the Stellar port of jagomoko, built for **Stellar Hac
 
 | | |
 |---|---|
+| **Judges** | Start with [For judges](#for-judges) |
+| Live demo | https://3000-agrmd5vlczlhitjvrgewmgjvbu.instabox.tech (free VM, see the [note](#for-judges)) |
 | Network | Stellar testnet (`Test SDF Network ; September 2015`) |
 | Run it | `cp .env.example .env && docker compose up --build`, then open http://localhost:3000 |
 | Contracts | 13 Soroban contracts, see [Testnet contracts](#testnet-contracts) |
@@ -18,6 +20,7 @@ This branch (`stellar`) is the Stellar port of jagomoko, built for **Stellar Hac
 
 ## Contents
 
+- [For judges](#for-judges)
 - [How to run](#how-to-run)
 - [What's new since Dec 14](#whats-new-since-dec-14)
 - [Architecture](#architecture)
@@ -30,6 +33,56 @@ This branch (`stellar`) is the Stellar port of jagomoko, built for **Stellar Hac
 - [Original EVM version (before Dec 14)](#original-evm-version-before-dec-14)
 
 ---
+
+## For judges
+
+**In one sentence:** a streaming community app where tips, challenges, predictions and treasury votes are Soroban contracts, and a viewer needs only a passkey: no seed phrase, no XLM, no extension.
+
+### Try it
+
+| | Live demo | On your machine |
+|---|---|---|
+| Open | https://3000-agrmd5vlczlhitjvrgewmgjvbu.instabox.tech | `cp .env.example .env && docker compose up --build`, then http://localhost:3000 ([details](#how-to-run)) |
+| Keys | None | None to browse live testnet data. A free Channels key to [send transactions](#turn-on-transactions-optional) |
+
+The demo runs on a free VM that sleeps when idle. The first load can take up to a minute, and the VM may be offline for a while after long use. If it does not open, use the local run: it is the same stack. The demo's visitors also share one limit of 5 new wallets per hour, so if wallet creation says to slow down, try the local run or come back later.
+
+### A five-minute tour
+
+1. **Create with passkey** at `/onboarding`. This deploys a smart wallet on testnet, with the fee paid for you.
+2. **Pick a role and a name.** This mints a soulbound character. A guild's name can't be used as a character name.
+3. **Account menu → Add practice gold.** You get $100 of mock USDC (once an hour).
+4. **Tip $1 to $100 in USDC** at `/tip/neonblade`. The tip splits between the creator, the treasury and the community fund in one transaction. (XLM tips work too, but a new wallet has [no XLM yet](#testnet-xlm-for-a-passkey-wallet).)
+5. **See it arrive** in the feed at `/c/neonblade` and on the stream overlay at `/overlay/neonblade`.
+6. **Switch the header to Web3** to show the contracts, accounts and transaction links.
+
+No time to sign in? `/realms`, `/c/neonblade`, `/board` and `/jury` show live testnet data without an account.
+
+### Proof on testnet
+
+These were sent on 2026-12-29 from the live demo by one passkey wallet, [`CAJU…6B24A`](https://stellar.expert/explorer/testnet/contract/CAJUWBUXXTQUECWKM73CEFKUUBZ57COSFIXVU7CDGX3CBT5LCFF6B24A), which holds no XLM. OpenZeppelin Channels paid every fee.
+
+| Action | Transaction |
+|---|---|
+| Open a guild | [`e003bc84…`](https://stellar.expert/explorer/testnet/tx/e003bc843b889e50c949dbedfd1f1c87ebb599eab205f7b8d275d3d39e0a6e91) |
+| Mint a character | [`f4d58f20…`](https://stellar.expert/explorer/testnet/tx/f4d58f2096d30ac4d5ba0bc98a3e05a919f9e81e3b71fe2147a0284d5a383de3) |
+| Claim practice gold | [`eaa8d0f1…`](https://stellar.expert/explorer/testnet/tx/eaa8d0f150462c1a6f035eeaf6ac7111384e110ba51071b8c880f4d57a592183) |
+| Send a $5 tip: split, credited and XP awarded in one transaction | [`9f5dcd19…`](https://stellar.expert/explorer/testnet/tx/9f5dcd19ff286373ff2ee65926e33edcf0790879e016f3018420e4aea78bb52b) |
+
+The seed script also disputed a quest, which seats a jury of three in the same transaction: [`49a86bd3…`](https://stellar.expert/explorer/testnet/tx/49a86bd31be89664614feda504580432413a4b9571422ae16f89c57714992ba0).
+
+### Where Stellar matters in the code
+
+| What | Where to look |
+|---|---|
+| Passkey smart wallets: a contract account checks the WebAuthn signature | [`web/src/lib/wallet/`](web/src/lib/wallet) |
+| Sponsored fees through an allow-listed relay | [`web/src/lib/server/relay-policy.ts`](web/src/lib/server/relay-policy.ts) |
+| Tip splitting, and XLM tips priced by the Reflector oracle | [`contracts-stellar/contracts/split_vault`](contracts-stellar/contracts/split_vault) |
+| Disputes settled by a jury across several contracts | [`contracts-stellar/contracts/jury`](contracts-stellar/contracts/jury), [`quest_escrow`](contracts-stellar/contracts/quest_escrow) |
+| End-to-end contract tests | [`contracts-stellar/tests/integration`](contracts-stellar/tests/integration) |
+| Indexing Soroban events | [`indexer-stellar/src`](indexer-stellar/src) |
+
+**What is new and what is not:** the project existed on Monad before Dec 14. See [What's new since Dec 14](#whats-new-since-dec-14) for the hackathon work, and [Still mocked and known limitations](#still-mocked-and-known-limitations) for what is simulated.
 
 ## How to run
 
@@ -114,6 +167,7 @@ git log --since=2026-12-14 --oneline stellar
 - **Tests:** unit tests and proptest property tests for each contract, plus a cross-contract integration crate (`contracts-stellar/tests/integration`) with an end-to-end run and a full dispute.
 - **Testnet deployment scripts** (`contracts-stellar/scripts/`): deploy and wire all contracts with assertions, seed demo data, extend TTLs. The measured resource usage of a dispute is in [`contracts-stellar/README.md`](contracts-stellar/README.md#dispute-resource-usage).
 - **`indexer-stellar/`** replaces Envio HyperIndex. It polls Soroban RPC `getEvents`, decodes the XDR events into the old Envio parameter shapes, and runs the original Envio handlers on a small compatibility shim into Postgres + Hasura, so the web's GraphQL queries are unchanged. It also detects gaps when its cursor falls outside RPC retention, and ships a snapshot for data older than the RPC keeps.
+- **`indexer-subquery/`** packages the same handlers as a [SubQuery](https://subquery.network) project, an optional second way to host the index. The web app reads either one (`INDEXER_KIND`). See [SubQuery version](#subquery-version-of-the-indexer-indexer-subquery).
 - **Passkey smart wallets** (`smart-account-kit` on OpenZeppelin's `stellar-accounts`) replace Privy email sign-in and ERC-4337. **OpenZeppelin Channels** pays every fee through `/api/relay`, which only relays calls to the jagomoko contracts with allow-listed methods, plus wallet deploys of the expected shape; everything else gets 403.
 - **Character names** are signed with the wallet's passkey and checked against its on-chain signer.
 - **Web app** (`web/`) on `@stellar/stellar-sdk`: contract calls, reads and simulations, error messages mapped from each contract's error codes, Stellar wording, stellar.expert links. The UI is otherwise the same.
@@ -198,8 +252,9 @@ jagomoko runs on testnet only. Nothing here has monetary value, and there is no 
 - **Profile passkey trust.** Character names are signed with the account's passkey. The server files each account's passkey public key, but only accepts and trusts it while it is the wallet's on-chain signer (the browser files it before the wallet is deployed, and again afterwards), so nobody else can take over an account's name. One gap remains at wallet creation, inside `smart-account-kit`: the wallet address depends only on the passkey's credential id, so someone who sees that id while the deploy is in flight could deploy their own wallet at that address first. They gain nothing, but the victim's wallet creation fails and they need a new passkey.
 - **Rate limits are per server instance.** `/api/relay`, `/api/profile` and the data routes count requests in memory. Several instances (for example on Vercel) each count on their own; Channels' per-key fee budget is the backstop. Visitors are told apart by `x-forwarded-for` only behind a proxy you trust (`TRUST_PROXY=true`, on by default on Vercel); otherwise the header is ignored and everyone shares one bucket.
 - **XLM prices come from Reflector.** XLM tips use the real Reflector testnet oracle (updated about every 5 minutes) and refuse prices older than 900 seconds. A tip right at the $1 or $100 edge can fail if the price moves between the quote and the transaction.
-- **Entry TTL.** Soroban archives storage entries whose TTL runs out. The contracts extend what they read or write to about 30 days, and `contracts-stellar/scripts/extend-ttl.sh testnet` extends every instance, wasm and persistent entry of the deployment (role grants, guilds, characters, jury pool, quests, ...) to the network maximum, about 180 days. It was last run on 2026-12-19, so the deployment lives until mid-June 2027 (ledger 9428958 or later). Re-run it before then; it skips entries that are already extended, so it is safe to repeat. See [Entry TTL](contracts-stellar/README.md#entry-ttl).
+- **Entry TTL.** Soroban archives storage entries whose TTL runs out. The contracts extend what they read or write to about 30 days, and `contracts-stellar/scripts/extend-ttl.sh testnet` extends every instance, wasm and persistent entry of the deployment (role grants, guilds, characters, jury pool, quests, ...) to the network maximum, about 180 days. It was last run on 2026-12-27, after the redeploy, so the deployment lives until late June 2027 (about ledger 9580500). Re-run it before then; it skips entries that are already extended, so it is safe to repeat. See [Entry TTL](contracts-stellar/README.md#entry-ttl).
 - **Event retention.** Soroban RPC keeps about 7 days of events. Data older than that comes from the committed indexer snapshot. If the snapshot's cursor is older than the RPC's oldest ledger, the events in between are lost: the indexer logs and records the gap (`_meta.gap`), and then skips, logs and records (`_meta.skipped`) any later event that depends on them instead of stalling. Entities touched only inside the gap stay missing or stale.
+- **SubQuery is not hosted yet.** `indexer-subquery` works locally and is published to IPFS, but its OnFinality deployment had not left the "processing" state on 2026-12-29. The demo and the one-command run use `indexer-stellar` with Hasura and do not depend on it.
 - **Cross-chain tips removed.** The LayerZero tips from Sepolia in the EVM version are not part of the Stellar port.
 - **The live passkey and relay flow needs your own Channels key** ([Turn on transactions](#turn-on-transactions-optional)). Without it the app is read-only, and the passkey buttons say that transactions are off instead of creating a passkey.
 - **Local stack secrets.** The Postgres password and Hasura admin secret `testing` in `docker-compose.yml` are for the local stack only.
@@ -234,6 +289,25 @@ DATABASE_URL=postgres://postgres:testing@localhost:5433/indexer \
 DATABASE_URL=postgres://postgres:testing@localhost:5433/indexer bun run snapshot:export   # refresh the snapshot
 ```
 
+### SubQuery version of the indexer (`indexer-subquery/`)
+
+Optional: the one-command run does not use it. It runs the `indexer-stellar` handlers inside SubQuery's sandbox, so there is one copy of the logic.
+
+```bash
+(cd indexer-stellar && bun install)                     # the handlers live there
+cd indexer-subquery
+bun install
+bun run build && bun run test
+docker compose up -d                                    # GraphQL on http://localhost:3001
+bun run publish:ipfs                                    # prints the CID to deploy
+```
+
+To use it in the web app, set `INDEXER_KIND=subquery` and `INDEXER_GRAPHQL_URL=http://localhost:3001`. The web's Hasura queries are translated in [`web/src/lib/data/subquery.ts`](web/src/lib/data/subquery.ts). On 2026-12-27 both indexers held identical data for the same ledgers: 122 rows across 23 entities (`bun run compare`).
+
+- **Published CID:** `QmTib83VgTYmudjnHMfQogL7eFDS78mDex9st8YpfYs3j7`
+- **When hosting it,** set the Soroban endpoint (`--soroban-network-endpoint=https://soroban-testnet.stellar.org`), because publishing strips endpoints from the manifest. Without it the node exits.
+- **It has no snapshot.** It indexes from start ledger 6470058, which the public RPC keeps only until about 2027-01-03. After that, a fresh index needs a new deployment and seed.
+
 ### Web app (`web/`)
 
 ```bash
@@ -251,6 +325,7 @@ For live data in `bun run dev`, set `NEXT_PUBLIC_SAMPLE_DATA=false`, `INDEXER_GR
 ```
 contracts-stellar/  Soroban workspace: contracts/<crate>, tests/integration, scripts/ (deploy, seed, TTL), deployments/
 indexer-stellar/    RPC event poller, Envio-compatible handlers, Postgres store, Hasura tracking, snapshot/
+indexer-subquery/   The same handlers as a SubQuery project (optional)
 web/                Next.js app: src/app routes, src/components, src/lib (chain, wallet, data, server ...)
 docker-compose.yml  One-command local run (postgres, hasura, indexer, web)
 contracts/          Original EVM contracts (Foundry), unchanged since Dec 14
@@ -282,7 +357,7 @@ Services: Stellar testnet and its public Soroban RPC, [OpenZeppelin Channels](ht
 
 ## Original EVM version (before Dec 14)
 
-Everything below describes the original jagomoko on Monad testnet, built before Dec 14 for an earlier hackathon. It is kept for reference; the code is still in `contracts/` and `indexer/`, and on the `main` branch.
+Everything below describes the original jagomoko on Monad testnet, built before Dec 14 for an earlier hackathon. It is kept for reference; the code is still in `contracts/` and `indexer/`.
 
 | | |
 |---|---|
