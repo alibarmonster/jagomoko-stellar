@@ -111,6 +111,7 @@ Check the indexer directly (the admin secret `testing` is for this local stack o
 ```bash
 curl -s localhost:8080/v1/graphql -H 'x-hasura-admin-secret: testing' -d '{"query":"{ Creator { handle } }"}'
 # {"data":{"Creator":[{"handle":"neonblade"}, {"handle":"pixelpriya"}]}}
+# plus any guild opened on testnet since
 ```
 
 Stop with `docker compose down`. Add `-v` to delete the indexer database too; the next start loads the snapshot again and catches up from its cursor.
