@@ -9,7 +9,7 @@
     "sync-deployment": "node scripts/sync-deployment.mjs",
     "snapshot:export": "bun scripts/snapshot-export.ts",
     "typecheck": "tsc --noEmit",
-    "test": "vitest run --test-timeout=20000"
+    "test": "vitest run --test-timeout=20000 --hook-timeout=60000"
   },
   "dependencies": {
     "@stellar/stellar-sdk": "17.5.0",
