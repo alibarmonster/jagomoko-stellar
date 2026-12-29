@@ -3,6 +3,7 @@ import type { BlockStamp } from "../data/status";
 import { NETWORK_PASSPHRASE, RPC_URL } from "../chain/config";
 import { handleTaken, indexerConfigured } from "../data/indexer";
 import type { OverlayDeps } from "./overlay-routes";
+import { siteOrigins } from "./origin";
 import type { ProfileDeps } from "./profile-routes";
 import { passkeyStore, verifyProfileSignature, walletPasskeySigners } from "./passkeys";
 import { profileStore } from "./profiles";
@@ -82,17 +83,6 @@ export function overlayDeps(): OverlayDeps {
     byKey: new RateLimiter(20, 60_000), // test alerts sent per overlay key per minute
   });
   return o;
-}
-
-/** The origins a passkey may have signed on: the one this request came to, and the public site address. */
-function siteOrigins(request: Request): string[] {
-  const origins = new Set([new URL(request.url).origin]);
-  try {
-    if (process.env.NEXT_PUBLIC_SITE_URL) origins.add(new URL(process.env.NEXT_PUBLIC_SITE_URL).origin);
-  } catch {
-    // not a URL: ignore it
-  }
-  return [...origins];
 }
 
 /**
