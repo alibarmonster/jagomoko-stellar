@@ -10,6 +10,7 @@ This branch (`stellar`) is the Stellar port of jagomoko, built for **Stellar Hac
 |---|---|
 | **Judges** | Start with [For judges](#for-judges) |
 | Live demo | https://3000-agrmd5vlczlhitjvrgewmgjvbu.instabox.tech (free VM, see the [note](#for-judges)) |
+| Demo video | [youtu.be/4hZH3FEyk88](https://youtu.be/4hZH3FEyk88) (84 seconds; feature scenes are illustrations, the app page and transactions are real, narration is AI-generated) |
 | Network | Stellar testnet (`Test SDF Network ; September 2015`) |
 | Run it | `cp .env.example .env && docker compose up --build`, then open http://localhost:3000 |
 | Contracts | 13 Soroban contracts, see [Testnet contracts](#testnet-contracts) |
